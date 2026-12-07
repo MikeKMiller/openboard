@@ -43,6 +43,8 @@ enum SnapshotRunner {
             ]
         }
 
+        let boardOnly = ProcessInfo.processInfo.environment["APP_SNAPSHOT_BOARD_ONLY"] == "1"
+        if boardOnly { pages = pages.filter { $0.name.hasPrefix("kanban") } }
         for page in pages {
             for (mode, appearance) in modes {
                 NSApp.appearance = NSAppearance(named: appearance)
@@ -56,6 +58,15 @@ enum SnapshotRunner {
                 try? await Task.sleep(for: .milliseconds(800))
                 capture(window, to: output.appending(path: "\(page.name)-\(mode).png"))
             }
+        }
+        if boardOnly {
+            model.clearFilters()
+            model.dragging = nil
+            model.selectedTaskID = nil
+            await checkDrops(model: model, window: window, output: output)
+            await checkVerticalDrag(model: model, window: window, output: output)
+            NSApp.terminate(nil)
+            return
         }
         // Switching light and dark makes AppKit lay out the title bar again; the lights must stay put.
         logLights(window, "after light and dark")
@@ -704,6 +715,42 @@ enum SnapshotRunner {
         let lane = model.tasks.first { $0.id == task.id }.flatMap { moved in model.lanes.first { $0.id == moved.laneId } }
         log("DROP \(name): glide ended at \(landing.map { "\($0)" } ?? "-"), card at \(landed.map { "\($0)" } ?? "-"), "
             + "gap \(gap.map { String(format: "%.2f", $0) } ?? "-") pt, lane \(lane?.name ?? "-"), still dragging: \(model.dragging != nil)")
+    }
+
+    /// Long lanes must scroll with a stationary pointer at either edge, using current frames.
+    private static func checkVerticalDrag(model: AppModel, window: NSWindow, output: URL) async {
+        guard let lane = model.lanes.first(where: { $0.status == .todo }) else { return }
+        for index in 0..<45 {
+            _ = try? model.store.createTask(laneId: lane.id,
+                title: index.isMultiple(of: 3) ? "A longer regression card that wraps onto another line \(index)" : "Scroll card \(index)",
+                atTop: false)
+        }
+        model.reloadTasks()
+        try? await Task.sleep(for: .milliseconds(700))
+        let drag = model.boardDrag
+        guard let task = model.tasks(in: lane).first, let frame = drag.geometry.cards[task.id],
+              let viewport = drag.geometry.viewports[lane.id] else {
+            log("VERTICAL missing geometry")
+            exit(1)
+        }
+        func firstVisible() -> Int {
+            model.tasks(in: lane).enumerated().first { _, task in
+                task.id != drag.pointer.task?.id && (drag.geometry.cards[task.id].map { $0.intersects(viewport) && $0.height > 0 } ?? false)
+            }?.offset ?? -1
+        }
+        let start = CGPoint(x: frame.midX, y: frame.midY)
+        drag.update(task, location: CGPoint(x: viewport.midX, y: viewport.maxY - 4), start: start, model: model)
+        try? await Task.sleep(for: .milliseconds(1200))
+        let down = firstVisible()
+        capture(window, to: output.appending(path: "vertical-bottom.png"))
+        drag.update(task, location: CGPoint(x: viewport.midX, y: viewport.minY + 4), start: start, model: model)
+        try? await Task.sleep(for: .milliseconds(1200))
+        let up = firstVisible()
+        capture(window, to: output.appending(path: "vertical-top.png"))
+        drag.abandon(task, model: model)
+        try? await Task.sleep(for: .milliseconds(400))
+        log("VERTICAL first visible after down \(down), after up \(up), still dragging \(model.dragging != nil)")
+        guard down > 1, up >= 0, up < down, model.dragging == nil else { exit(1) }
     }
 
     private static let modes: [(String, NSAppearance.Name)] = [("light", .aqua), ("dark", .darkAqua)]
