@@ -1,6 +1,15 @@
 # OpenBoard server design
 
-Status: proposal, not built. Nothing here exists in the code yet.
+Status: in progress.
+
+- **Built** (in `server/`, set up as `server/README.md` describes):
+  - phases 1 and 2: the server, its app API, tokens, History sources, MCP
+  - the Docker image and the workflow that publishes it, from phase 7
+- **Not built yet:**
+  - phase 3: the Windows app as a client
+  - phase 4: `openboard --server`
+  - phases 5 and 6: assignees
+  - from phase 7: the Unraid template
 
 OpenBoard keeps everything in one SQLite file on one machine. This plan moves that file to a small
 **OpenBoard server**. The Windows apps, and later an Android app, become clients of its API. The
@@ -87,8 +96,9 @@ so a lost laptop or a leaked MCP token can be shut off on its own.
 
 - **Tokens:**
   - Made with `openboard-server token create`, which shows the token once.
-  - The server stores only a hash, in its own table (`api_token`: name, hash, scope, created, last
-    used, revoked).
+  - The server stores only a hash, in `tokens.json` in the data folder (name, hash, scope, created,
+    revoked). It reads the file on each request, so a token made or revoked in the console works at
+    once. Recording when each token was last used comes with assignees (section 5).
   - Clients send `Authorization: Bearer <token>`.
 - **Scopes:**
   - `app`: every API method. For your PCs and phone.
@@ -269,8 +279,8 @@ in `AGENTS.md`, which gets updated.
 - **Resources:** about 10 MB of memory idle and a few hundred MB of disk at most. Keep `appdata` on
   the cache pool (SSD), as Unraid does by default. SQLite on the array works, but is slower.
 - **Backups:**
-  - Nightly, the container writes a consistent copy (`VACUUM INTO`) and a JSON export to
-    `/data/backups`, keeping 30 days.
+  - At start and then every 24 hours, the container writes a consistent copy (`VACUUM INTO`) and a
+    JSON export to `/data/backups`, keeping the newest 30.
   - Unraid's Appdata Backup plugin then picks the folder up with the rest of `appdata`.
   - For a copy off the server, the rclone plugin can push `/data/backups` to your Google Drive.
   - Restoring is stopping the container and putting a copy back as `OpenBoard.sqlite`.
