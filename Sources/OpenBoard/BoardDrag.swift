@@ -75,6 +75,10 @@ final class DragPointer {
 final class BoardDrag: NSObject {
     let pointer = DragPointer()
     let geometry = BoardGeometry()
+    #if TEST_TOOLS
+    var testBoardFrame: CGRect = .zero
+    var testEndCalls = 0
+    #endif
     var viewportWidth: CGFloat = 0
     var scrollBy: ((CGFloat) -> Bool)?
     var scrollLaneBy: [String: (CGFloat) -> Bool] = [:]
@@ -96,6 +100,15 @@ final class BoardDrag: NSObject {
         pointer.task != nil
     }
 
+    /// Resolve the initial card once; subsequent events retain it even when its lazy row disappears.
+    func update(location: CGPoint, start: CGPoint, model: AppModel) {
+        guard let task = pointer.task ?? model.tasks.first(where: {
+            geometry.cards[$0.id]?.contains(start) == true
+                && geometry.viewports[$0.laneId]?.contains(start) == true
+        }) else { return }
+        update(task, location: location, start: start, model: model)
+    }
+
     func update(_ task: TaskItem, location: CGPoint, start: CGPoint, model: AppModel) {
         if pointer.task == nil {
             guard pointer.landing == nil else { return }
@@ -108,6 +121,9 @@ final class BoardDrag: NSObject {
     }
 
     func end(_ task: TaskItem, model: AppModel) {
+        #if TEST_TOOLS
+        testEndCalls += 1
+        #endif
         guard pointer.task?.id == task.id, pointer.landing == nil, let dragging = model.dragging else { return }
         stopAutoScroll()
         if let target = dragging.target, let lane = model.lanes.first(where: { $0.id == target.laneID }) {

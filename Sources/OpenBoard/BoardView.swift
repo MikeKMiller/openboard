@@ -7,6 +7,7 @@ struct BoardView: View {
     @ViewState private var scrollPosition = ScrollPosition(edge: .leading)
     @ViewState private var scrollMetrics = BoardScrollMetrics()
     @ViewState private var viewportWidth: CGFloat = 0
+    @GestureState private var isDragging = false
 
     private var drag: BoardDrag {
         model.boardDrag
@@ -45,11 +46,30 @@ struct BoardView: View {
             viewportWidth = $0
         }
         .coordinateSpace(.named(Board.space))
+        #if TEST_TOOLS
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+            drag.testBoardFrame = $0
+        }
+        #endif
         .overlay(alignment: .topLeading) { LiftedCard(model: model, pointer: drag.pointer) }
         .onAppear { drag.scrollBy = scrollHorizontally(by:) }
         .onDisappear { drag.detach(model: model) }
         .contentShape(Rectangle())
         .onTapGesture { model.selectedTaskID = nil }
+        // Lazy rows may disappear while edge scrolling. The persistent board must own
+        // pointer updates and release, including after the original card is recycled.
+        .gesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .named(Board.space))
+                .updating($isDragging) { _, active, _ in active = true }
+                .onChanged { drag.update(location: $0.location, start: $0.startLocation, model: model) }
+                .onEnded { _ in
+                    if let task = drag.pointer.task { drag.end(task, model: model) }
+                }
+        )
+        .onChange(of: isDragging) {
+            guard !isDragging, let task = drag.pointer.task else { return }
+            Task { drag.abandon(task, model: model) }
+        }
         .focusable()
         .focusEffectDisabled()
         .onDeleteCommand {
@@ -248,7 +268,6 @@ private struct BoardCard: View {
     let task: TaskItem
     let drag: BoardDrag
     let isCollapsed: Bool
-    @GestureState private var isPressed = false
     @ViewState private var measurementID = UUID()
 
     private var isDragged: Bool {
@@ -282,17 +301,6 @@ private struct BoardCard: View {
         .frame(height: isCollapsed ? 0 : nil, alignment: .top)
         .clipped()
         .onTapGesture { model.selectedTaskID = task.id }
-        .gesture(
-            DragGesture(minimumDistance: 4, coordinateSpace: .named(Board.space))
-                .updating($isPressed) { _, isPressed, _ in isPressed = true }
-                .onChanged { drag.update(task, location: $0.location, start: $0.startLocation, model: model) }
-                .onEnded { _ in drag.end(task, model: model) }
-        )
-        .onChange(of: isPressed) {
-            guard !isPressed else { return }
-            // A gesture cut short ends without onEnded; a normal one has already landed by the next turn.
-            Task { drag.abandon(task, model: model) }
-        }
         .contextMenu { TaskMenu(model: model, task: task) }
         .transaction { transaction in
             // The dropped card takes the lifted card's place at once; only the cards around it animate.
