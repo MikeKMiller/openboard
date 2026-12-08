@@ -90,7 +90,6 @@ public sealed partial class AppModel : INotifyPropertyChanged
     public const string DraftId = "new-project";
 
     public ProjectStore Store { get; }
-    public string StorePath { get; }
     public AppSettings Settings { get; }
     public IPager Pager { get; set; } = new InstantPager();
 
@@ -107,19 +106,17 @@ public sealed partial class AppModel : INotifyPropertyChanged
     private string? lastSpaceId;
     private long seenDataVersion;
 
-    public AppModel(ProjectStore store, string storePath, AppSettings settings)
+    /// <summary>A model on <paramref name="store"/>, which must be an OpenBoard server: the app keeps no
+    /// data of its own. The first load waits, so the window opens with its data.</summary>
+    public AppModel(ProjectStore store, AppSettings settings)
     {
+        if (!store.IsRemote) throw new ArgumentException("OpenBoard for Windows works only with an OpenBoard server.", nameof(store));
         Store = store;
-        StorePath = storePath;
         Settings = settings;
-        if (store.IsRemote)
-        {
-            worker = new StoreWorker();
-            ui = SynchronizationContext.Current;
-        }
-        // On a server the first load waits, so the window opens with its data.
-        var initial = IsRemote ? Attempt(() => LoadEverything(store)) : null;
-        Projects = initial?.Projects ?? Attempt(() => store.Projects(false)) ?? new List<Project>();
+        worker = new StoreWorker();
+        ui = SynchronizationContext.Current;
+        var initial = Attempt(() => LoadEverything(store));
+        Projects = initial?.Projects ?? new List<Project>();
         var last = settings.String(SettingKey.LastProjectId);
         lastSpaceId = last.Length > 0 ? last : null;
         if (settings.Choice(SettingKey.LaunchPage, LaunchPage.LastProject) == LaunchPage.LastProject
@@ -129,7 +126,6 @@ public sealed partial class AppModel : INotifyPropertyChanged
         }
         ConnectionState = store.ConnectionState;
         if (initial is not null) ApplySnapshot(initial);
-        else Reload();
     }
 
     private bool Set<T>(ref T field, T value, [CallerMemberName] string name = "")
@@ -251,16 +247,16 @@ public sealed partial class AppModel : INotifyPropertyChanged
     public string Identifier(TaskItem task) => $"{ProjectOf(task)?.Key ?? ""}-{task.Number}";
 
     public IReadOnlyList<Lane> LanesFor(string projectId) =>
-        projectId == SelectedProject?.Id ? Lanes : IsRemote ? Cached(projectId)?.Lanes ?? new List<Lane>() : Attempt(() => Store.Lanes(projectId)) ?? new List<Lane>();
+        projectId == SelectedProject?.Id ? Lanes : Cached(projectId)?.Lanes ?? new List<Lane>();
 
     public IReadOnlyList<TaskLabel> LabelsFor(string projectId) =>
-        projectId == SelectedProject?.Id ? Labels : IsRemote ? Cached(projectId)?.Labels ?? new List<TaskLabel>() : Attempt(() => Store.Labels(projectId)) ?? new List<TaskLabel>();
+        projectId == SelectedProject?.Id ? Labels : Cached(projectId)?.Labels ?? new List<TaskLabel>();
 
     public IReadOnlyList<TaskItem> TasksFor(string projectId) =>
-        projectId == SelectedProject?.Id ? Tasks : IsRemote ? Cached(projectId)?.Tasks ?? new List<TaskItem>() : Attempt(() => Store.Tasks(projectId)) ?? new List<TaskItem>();
+        projectId == SelectedProject?.Id ? Tasks : Cached(projectId)?.Tasks ?? new List<TaskItem>();
 
     public IReadOnlyList<Module> ModulesFor(string projectId) =>
-        projectId == SelectedProject?.Id ? Modules : IsRemote ? Cached(projectId)?.Modules ?? new List<Module>() : Attempt(() => Store.Modules(projectId)) ?? new List<Module>();
+        projectId == SelectedProject?.Id ? Modules : Cached(projectId)?.Modules ?? new List<Module>();
 
     public List<TaskLabel> LabelsOf(TaskItem task)
     {
@@ -275,12 +271,7 @@ public sealed partial class AppModel : INotifyPropertyChanged
 
     public List<TaskItem> TasksInModule(Module module) => Tasks.Where(task => task.ModuleId == module.Id).ToList();
 
-    public List<TaskChange> History(TaskItem task)
-    {
-        if (IsRemote) return RemoteHistory(task);
-        try { return Store.TaskHistory(task.Id); }
-        catch (CoreException) { return new List<TaskChange>(); }
-    }
+    public List<TaskChange> History(TaskItem task) => RemoteHistory(task);
 
 
     public IReadOnlyList<Pin> PinsFor(string projectId) =>
@@ -300,7 +291,7 @@ public sealed partial class AppModel : INotifyPropertyChanged
 
     public void MovePin(string pinId, int index)
     {
-        if (IsRemote) MovePinLocally(pinId, index);
+        MovePinLocally(pinId, index);
         Write(store => store.MovePin(pinId, Math.Max(0, index)));
         ReloadPins();
     }
@@ -323,91 +314,16 @@ public sealed partial class AppModel : INotifyPropertyChanged
         return items;
     }
 
-    public void ReloadPins()
-    {
-        if (IsRemote)
-        {
-            RequestRefresh();
-            return;
-        }
-        var batch = Store.Batch();
-        var pins = AddPins(batch);
-        if (!Attempt(batch.Run)) return;
-        ApplyPins(pins);
-        Reloaded?.Invoke();
-    }
+    public void ReloadPins() => RequestRefresh();
 
-    private List<(string ProjectId, Pending<List<Pin>> Pins)> AddPins(StoreBatch batch) =>
-        Projects.Select(project => (project.Id, batch.Pins(project.Id))).ToList();
+    /// <summary>Loads everything the window shows again, in the background (<see cref="RequestRefresh"/>).</summary>
+    public void Reload() => RequestRefresh();
 
-    private void ApplyPins(List<(string ProjectId, Pending<List<Pin>> Pins)> pending)
-    {
-        var loaded = new Dictionary<string, List<Pin>>();
-        foreach (var (projectId, pins) in pending)
-        {
-            List<Pin> list;
-            try { list = pins.Value; }
-            catch (CoreException) { list = new List<Pin>(); }
-            if (list.Count > 0) loaded[projectId] = list;
-        }
-        pinsByProject = loaded;
-    }
-
-
-    /// <summary>Loads everything the window shows again. On a server this is two round trips: the
-    /// projects, then their pins and the page's work items together.</summary>
-    public void Reload()
-    {
-        if (IsRemote)
-        {
-            RequestRefresh();
-            return;
-        }
-        Projects = Attempt(() => Store.Projects(false)) ?? new List<Project>();
-        Changed(nameof(Projects));
-        if (destination.ProjectId is { } id && Projects.All(project => project.Id != id))
-        {
-            Destination = Destination.Home;
-        }
-        var batch = Store.Batch();
-        var pins = AddPins(batch);
-        var page = AddPage(batch);
-        if (Attempt(batch.Run))
-        {
-            ApplyPins(pins);
-            ApplyPage(page);
-        }
-        // A server reports this app's own changes too; what was just loaded already has them.
-        seenDataVersion = Attempt(() => Store.DataVersion());
-    }
-
+    /// <summary>Shows the page from what the last refresh loaded, and refreshes in the background.</summary>
     public void ReloadTasks()
     {
-        if (IsRemote)
-        {
-            ShowPageFromCache();
-            if (!applyingSnapshot) RequestRefresh();
-            return;
-        }
-        var batch = Store.Batch();
-        var page = AddPage(batch);
-        if (Attempt(batch.Run)) ApplyPage(page);
-    }
-
-    private sealed record PageLoad(
-        Pending<List<Lane>>? Lanes, Pending<List<TaskLabel>>? Labels, Pending<List<Module>>? Modules, List<Pending<List<TaskItem>>> Tasks);
-
-    private PageLoad AddPage(StoreBatch batch) => destination.ProjectId is { } id
-        ? new PageLoad(batch.Lanes(id), batch.Labels(id), batch.Modules(id), new() { batch.Tasks(id) })
-        : new PageLoad(null, null, null, Projects.Select(project => batch.Tasks(project.Id)).ToList());
-
-    private void ApplyPage(PageLoad page)
-    {
-        Lanes = page.Lanes is null ? Array.Empty<Lane>() : Attempt(() => page.Lanes.Value) ?? new List<Lane>();
-        Labels = page.Labels is null ? Array.Empty<TaskLabel>() : Attempt(() => page.Labels.Value) ?? new List<TaskLabel>();
-        Modules = page.Modules is null ? Array.Empty<Module>() : Attempt(() => page.Modules.Value) ?? new List<Module>();
-        Tasks = page.Tasks.SelectMany(tasks => Attempt(() => tasks.Value) ?? new List<TaskItem>()).ToList();
-        PublishPage();
+        ShowPageFromCache();
+        if (!applyingSnapshot) RequestRefresh();
     }
 
     /// <summary>Tells the window the page's work items changed, after dropping filters and a selection
@@ -500,7 +416,6 @@ public sealed partial class AppModel : INotifyPropertyChanged
     }
 
 
-    public SearchResults SearchAll(string query) => Attempt(() => Store.Search(query, 40)) ?? new SearchResults();
 
 
     private void ReplaceLocally(TaskItem task, int index)
@@ -704,7 +619,7 @@ public sealed partial class AppModel : INotifyPropertyChanged
     {
         try
         {
-            return worker is null ? operation() : worker.RunAndWait(operation);
+            return worker.RunAndWait(operation);
         }
         catch (CoreException error)
         {
@@ -717,8 +632,7 @@ public sealed partial class AppModel : INotifyPropertyChanged
     {
         try
         {
-            if (worker is null) operation();
-            else worker.RunAndWait(() => { operation(); return true; });
+            worker.RunAndWait(() => { operation(); return true; });
             return true;
         }
         catch (CoreException error)
@@ -779,9 +693,7 @@ public sealed partial class AppModel : INotifyPropertyChanged
         {
             if (ProjectDraft is not { } draft) return "";
             if (DraftKeyEdited) return draft.Key.ToUpperInvariant();
-            if (IsRemote) return RemoteKey(draft.Name);
-            try { return Store.SuggestProjectKey(draft.Name); }
-            catch (CoreException) { return ""; }
+            return RemoteKey(draft.Name);
         }
     }
 
@@ -946,7 +858,7 @@ public sealed partial class AppModel : INotifyPropertyChanged
     {
         var ids = task.LabelIds.ToHashSet();
         if (!ids.Remove(label.Id)) ids.Add(label.Id);
-        if (IsRemote && Tasks.ToList().FindIndex(item => item.Id == task.Id) is var at and >= 0)
+        if (Tasks.ToList().FindIndex(item => item.Id == task.Id) is var at and >= 0)
         {
             ReplaceLocally(Tasks[at] with { LabelIds = ids.ToList() }, at);
         }
@@ -1042,30 +954,21 @@ public sealed partial class AppModel : INotifyPropertyChanged
         TaskDraft = draft;
     }
 
+    /// <summary>Creates the sheet's work item in the background. Returns false only when the title is
+    /// empty, so the sheet stays open; a failure on the server shows as <see cref="ErrorMessage"/>.</summary>
     public bool Create(TaskDraft draft)
     {
-        if (IsRemote)
+        if (draft.Title.Trim().Length == 0) return false;
+        var top = NewTasksGoOnTop;
+        return Write(store =>
         {
-            var top = NewTasksGoOnTop;
-            return Write(store =>
+            var created = store.CreateTask(draft.LaneId, draft.Title, top);
+            store.UpdateTask(created with
             {
-                var created = store.CreateTask(draft.LaneId, draft.Title, top);
-                store.UpdateTask(created with
-                {
-                    Notes = draft.Notes, Kind = draft.Kind, Priority = draft.Priority, DueDate = draft.DueDate, ModuleId = draft.ModuleId,
-                });
-                if (draft.LabelIds.Count > 0) store.SetTaskLabels(created.Id, draft.LabelIds);
+                Notes = draft.Notes, Kind = draft.Kind, Priority = draft.Priority, DueDate = draft.DueDate, ModuleId = draft.ModuleId,
             });
-        }
-        if (Attempt(() => Store.CreateTask(draft.LaneId, draft.Title, NewTasksGoOnTop)) is not { } task) return false;
-        var edited = task with
-        {
-            Notes = draft.Notes, Kind = draft.Kind, Priority = draft.Priority, DueDate = draft.DueDate, ModuleId = draft.ModuleId,
-        };
-        Attempt(() => Store.UpdateTask(edited));
-        if (draft.LabelIds.Count > 0) Attempt(() => Store.SetTaskLabels(task.Id, draft.LabelIds));
-        ReloadTasks();
-        return true;
+            if (draft.LabelIds.Count > 0) store.SetTaskLabels(created.Id, draft.LabelIds);
+        });
     }
 
     public void OpenInSheet(TaskItem task) => TaskDraft = TaskDraft.Editing(task);
@@ -1083,7 +986,7 @@ public sealed partial class AppModel : INotifyPropertyChanged
         if (!task.LabelIds.ToHashSet().SetEquals(draft.LabelIds))
         {
             var labels = draft.LabelIds.ToList();
-            if (IsRemote && Tasks.ToList().FindIndex(item => item.Id == id) is var at and >= 0)
+            if (Tasks.ToList().FindIndex(item => item.Id == id) is var at and >= 0)
             {
                 ReplaceLocally(Tasks[at] with { LabelIds = labels }, at);
             }
@@ -1099,25 +1002,19 @@ public sealed partial class AppModel : INotifyPropertyChanged
 
     public bool AddTask(string title, Lane lane)
     {
-        if (IsRemote)
+        if (title.Trim().Length == 0) return false;
+        var top = NewTasksGoOnTop;
+        var filtered = ModuleFilter;
+        return Write(store =>
         {
-            var top = NewTasksGoOnTop;
-            var filtered = ModuleFilter;
-            return Write(store =>
-            {
-                var created = store.CreateTask(lane.Id, title, top);
-                if (filtered is not null) store.UpdateTask(created with { ModuleId = filtered });
-            });
-        }
-        if (Attempt(() => Store.CreateTask(lane.Id, title, NewTasksGoOnTop)) is not { } task) return false;
-        if (ModuleFilter is { } module) Attempt(() => Store.UpdateTask(task with { ModuleId = module }));
-        ReloadTasks();
-        return true;
+            var created = store.CreateTask(lane.Id, title, top);
+            if (filtered is not null) store.UpdateTask(created with { ModuleId = filtered });
+        });
     }
 
     public void MoveTask(string taskId, Lane lane, int index)
     {
-        if (IsRemote) MoveLocally(taskId, lane, Math.Max(index, 0));
+        MoveLocally(taskId, lane, Math.Max(index, 0));
         Write(store => store.MoveTask(taskId, lane.Id, Math.Max(index, 0)));
         ReloadTasks();
     }
@@ -1164,14 +1061,8 @@ public sealed partial class AppModel : INotifyPropertyChanged
         var list = Tasks.ToList();
         var index = list.FindIndex(item => item.Id == task.Id);
         if (index < 0 || list[index].Same(task) || task.Title.Trim().Length == 0) return;
-        if (IsRemote)
-        {
-            ReplaceLocally(task, index);
-            Write(store => store.UpdateTask(task));
-            return;
-        }
-        if (Attempt(() => Store.UpdateTask(task)) is not { } saved) return;
-        ReplaceLocally(saved, index);
+        ReplaceLocally(task, index);
+        Write(store => store.UpdateTask(task));
     }
 
     public void RequestDelete(TaskItem task)
@@ -1183,7 +1074,7 @@ public sealed partial class AppModel : INotifyPropertyChanged
     public void ArchiveTask(TaskItem task)
     {
         if (SelectedTaskId == task.Id) SelectedTaskId = null;
-        if (IsRemote) RemoveLocally(task.Id);
+        RemoveLocally(task.Id);
         Write(store => store.ArchiveTask(task.Id));
         ReloadTasks();
         ReloadPins();
@@ -1199,7 +1090,7 @@ public sealed partial class AppModel : INotifyPropertyChanged
 
     public void DeleteTask(TaskItem task)
     {
-        if (IsRemote) RemoveLocally(task.Id);
+        RemoveLocally(task.Id);
         Write(store => store.DeleteTask(task.Id));
         TaskPendingDeletion = null;
         ReloadTasks();

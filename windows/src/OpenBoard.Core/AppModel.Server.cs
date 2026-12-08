@@ -12,10 +12,10 @@ namespace OpenBoard.Core;
 /// <item>Refreshes asked for while one runs fold into one more, and a refresh that finishes while edits
 /// are still on their way is dropped, so it can't undo what the window already shows.</item>
 /// </list>
-/// With a file on this PC none of this is used: every call runs at once, as before.</summary>
+/// The Windows app keeps no data of its own: the server is the only store.</summary>
 public sealed partial class AppModel
 {
-    private readonly StoreWorker? worker;
+    private readonly StoreWorker worker;
     private readonly SynchronizationContext? ui;
     private Dictionary<string, ProjectData> cache = new();
     private readonly Dictionary<string, List<TaskChange>> historyCache = new();
@@ -26,22 +26,18 @@ public sealed partial class AppModel
     private bool refreshAgain;
     private bool applyingSnapshot;
 
-    /// <summary>The store is an OpenBoard server and its calls run in the background.</summary>
-    public bool IsRemote => worker is not null;
-
     private sealed record ProjectData(List<Lane> Lanes, List<TaskLabel> Labels, List<Module> Modules, List<TaskItem> Tasks);
 
     private sealed record Snapshot(List<Project> Projects, Dictionary<string, List<Pin>> Pins, Dictionary<string, ProjectData> Data);
 
     /// <summary>Waits until background store work is done. Tests call it after an action on a server;
     /// the app never does.</summary>
-    public bool WaitForStore(int seconds = 10) => worker?.WaitIdle(TimeSpan.FromSeconds(seconds)) ?? true;
+    public bool WaitForStore(int seconds = 10) => worker.WaitIdle(TimeSpan.FromSeconds(seconds));
 
     /// <summary>Runs <paramref name="work"/> on the store thread, then <paramref name="done"/> or
     /// <paramref name="failed"/> back on the window's thread.</summary>
     private void Background<T>(Func<ProjectStore, T> work, Action<T> done, Action<CoreException> failed)
     {
-        if (worker is null) throw new InvalidOperationException("Background store work is only for a server.");
         worker.Enqueue(() =>
         {
             T result = default!;
@@ -64,7 +60,7 @@ public sealed partial class AppModel
             action();
             return;
         }
-        worker!.Hold();
+        worker.Hold();
         ui.Post(_ =>
         {
             try { action(); }
@@ -72,11 +68,10 @@ public sealed partial class AppModel
         }, null);
     }
 
-    /// <summary>Sends a change to the store. With a file on this PC it runs at once; on a server it runs in
-    /// the background and a refresh follows, so callers change what the window shows first.</summary>
+    /// <summary>Sends a change to the server in the background; a refresh follows, so callers change what
+    /// the window shows first.</summary>
     private bool Write(Action<ProjectStore> write)
     {
-        if (worker is null) return Attempt(() => write(Store));
         pendingWrites++;
         Background<bool>(store => { write(store); return true; },
             _ =>
@@ -191,7 +186,6 @@ public sealed partial class AppModel
     /// another page shows the change too.</summary>
     private void KeepPageInCache()
     {
-        if (worker is null) return;
         var byProject = Tasks.GroupBy(task => task.ProjectId).ToDictionary(group => group.Key, group => group.ToList());
         foreach (var (projectId, data) in cache.ToList())
         {
@@ -245,8 +239,7 @@ public sealed partial class AppModel
         }
     }
 
-    /// <summary>A work item's history: at once from this PC's file; from a server, what was fetched in
-    /// the background, with a redraw when it arrives.</summary>
+    /// <summary>A work item's history: what was fetched in the background, with a redraw when it arrives.</summary>
     private List<TaskChange> RemoteHistory(TaskItem task)
     {
         if (historyCache.TryGetValue(task.Id, out var known)) return known;
@@ -280,15 +273,10 @@ public sealed partial class AppModel
         return "";
     }
 
-    /// <summary>Searches every project and hands the results to <paramref name="found"/>: at once with a
-    /// file on this PC, when the server answers otherwise.</summary>
+    /// <summary>Searches every project and hands the results to <paramref name="found"/> when the server
+    /// answers.</summary>
     public void Search(string query, Action<SearchResults> found)
     {
-        if (worker is null)
-        {
-            found(SearchAll(query));
-            return;
-        }
         Background(store => store.Search(query, 40), found,
             error =>
             {

@@ -28,7 +28,7 @@ Commands:
 
 Settings (option or environment variable):
   --data <dir>         OPENBOARD_DATA        data folder: OpenBoard.sqlite, tokens.json, backups/ (default /data)
-  --api <addr>         OPENBOARD_API_ADDR    app API, private (default 127.0.0.1:8410)
+  --api <addr>         OPENBOARD_API_ADDR    app API, private (default 127.0.0.1:8410; port 0 picks a free one)
   --mcp <addr|off>     OPENBOARD_MCP_ADDR    MCP for agents (default 127.0.0.1:8411)
   --mcp-rate <n>       OPENBOARD_MCP_RATE    MCP calls a minute per token (default 120)
   --backups <n>        OPENBOARD_BACKUPS     daily backups to keep; 0 turns them off (default 30)
@@ -170,11 +170,12 @@ fn serve(settings: &Settings) -> Result<(), String> {
     let runtime = tokio::runtime::Runtime::new().map_err(|error| error.to_string())?;
     runtime.block_on(async move {
         let api = listen(&settings.api).await?;
-        eprintln!("openboard-server {}: app API on {}", env!("CARGO_PKG_VERSION"), settings.api);
+        // The real address: with port 0 the system picks a free one, which tests read from this line.
+        eprintln!("openboard-server {}: app API on {}", env!("CARGO_PKG_VERSION"), bound(&api, &settings.api));
         let mcp = match &settings.mcp {
             Some(address) => {
                 let listener = listen(address).await?;
-                eprintln!("openboard-server: MCP on {address}/mcp");
+                eprintln!("openboard-server: MCP on {}/mcp", bound(&listener, address));
                 Some(listener)
             }
             None => None,
@@ -225,6 +226,10 @@ fn serve(settings: &Settings) -> Result<(), String> {
         eprintln!("openboard-server: stopped");
         Ok(())
     })
+}
+
+fn bound(listener: &tokio::net::TcpListener, asked: &str) -> String {
+    listener.local_addr().map(|address| address.to_string()).unwrap_or_else(|_| asked.to_string())
 }
 
 async fn listen(address: &str) -> Result<tokio::net::TcpListener, String> {

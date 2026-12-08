@@ -60,7 +60,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
-      # The C# server tests start a real openboard-server; without it they are skipped.
+      # The app keeps no data of its own: the C# tests and the UI tests each start a real openboard-server.
       - name: Build the server
         working-directory: server
         run: cargo build --release --locked
@@ -106,7 +106,7 @@ jobs:
         shell: pwsh
         run: |
           $winapp = "$env:RUNNER_TEMP/openboard-winapp/node_modules/@microsoft/winappcli/bin/win-x64/winapp.exe"
-          ./windows/tests/ui/run.ps1 -App "$PWD/dist/OpenBoard-windows-x64" -Out "$PWD/artifacts/screenshots" -WinApp $winapp
+          ./windows/tests/ui/run.ps1 -App "$PWD/dist/OpenBoard-windows-x64" -Out "$PWD/artifacts/screenshots" -Server "$PWD/server/target/release/openboard-server.exe" -WinApp $winapp
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v7

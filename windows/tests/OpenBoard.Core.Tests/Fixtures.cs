@@ -2,25 +2,24 @@ using OpenBoard.Core;
 
 namespace OpenBoard.Core.Tests;
 
+/// <summary>A store for one test: a fresh <c>openboard-server</c> (<see cref="TempServer"/>) with its own
+/// data folder, since the Windows app keeps no data of its own.</summary>
 public sealed class TempStore : IDisposable
 {
-    public string Folder { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "openboard-tests-" + Guid.NewGuid().ToString("N"));
-    public string Path => System.IO.Path.Combine(Folder, "OpenBoard.sqlite");
+    public TempServer Server { get; } = new();
     public ProjectStore Store { get; }
 
     public TempStore(bool seeded = false)
     {
-        Directory.CreateDirectory(Folder);
-        Store = ProjectStore.Open(Path);
+        Store = Server.Connect();
         if (seeded) SeedData.FillIfEmpty(Store);
     }
 
-    public AppModel Model(AppSettings? settings = null) => new(Store, Path, settings ?? AppSettings.InMemory());
+    public AppModel Model(AppSettings? settings = null) => new(Store, settings ?? AppSettings.InMemory());
 
     public void Dispose()
     {
         Store.Dispose();
-        try { Directory.Delete(Folder, recursive: true); }
-        catch (IOException) { }
+        Server.Dispose();
     }
 }

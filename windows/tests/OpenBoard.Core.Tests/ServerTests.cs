@@ -7,8 +7,8 @@ using Xunit;
 namespace OpenBoard.Core.Tests;
 
 /// <summary>A real <c>openboard-server</c> on a free local port with its own data folder, for one test.
-/// Build it first (<c>cd server &amp;&amp; cargo build --release</c>) or set <c>OPENBOARD_SERVER_BIN</c>;
-/// without it the server tests are skipped.</summary>
+/// Every test needs one, since the Windows app keeps no data of its own: build it first
+/// (<c>cd server &amp;&amp; cargo build --release</c>) or set <c>OPENBOARD_SERVER_BIN</c>.</summary>
 public sealed class TempServer : IDisposable
 {
     public string Folder { get; } = Path.Combine(Path.GetTempPath(), "openboard-server-tests-" + Guid.NewGuid().ToString("N"));
@@ -33,32 +33,30 @@ public sealed class TempServer : IDisposable
 
     public TempServer()
     {
-        binary = Binary() ?? throw new SkipException("openboard-server isn't built; run cargo build --release in server/.");
+        binary = Binary() ?? throw new InvalidOperationException("The tests need openboard-server: run cargo build --release in server/, or set OPENBOARD_SERVER_BIN.");
         Directory.CreateDirectory(Folder);
         AppToken = Admin("token", "create", "Test PC");
         AgentToken = Admin("token", "create", "Claude", "--scope", "agent");
-        var port = FreePort();
-        Url = $"http://127.0.0.1:{port}";
+        // Port 0: the system picks a free port and the server prints it. Picking one here first could hand
+        // the same port to two tests running at once.
+        var address = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         process = Process.Start(new ProcessStartInfo(binary)
         {
-            ArgumentList = { "--data", Folder, "--api", $"127.0.0.1:{port}", "--mcp", "off", "--backups", "0", "serve" },
+            ArgumentList = { "--data", Folder, "--api", "127.0.0.1:0", "--mcp", "off", "--backups", "0", "serve" },
             RedirectStandardError = true,
             UseShellExecute = false,
         })!;
-        process.ErrorDataReceived += (_, _) => { };
-        process.BeginErrorReadLine();
-        using var http = new HttpClient();
-        var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (true)
+        process.ErrorDataReceived += (_, line) =>
         {
-            try
+            const string marker = "app API on ";
+            if (line.Data is { } text && text.IndexOf(marker, StringComparison.Ordinal) is var at and >= 0)
             {
-                if (http.GetAsync($"{Url}/health").Result.IsSuccessStatusCode) break;
+                address.TrySetResult(text[(at + marker.Length)..].Trim());
             }
-            catch (AggregateException) { }
-            if (DateTime.UtcNow > deadline) throw new InvalidOperationException("openboard-server didn't start.");
-            Thread.Sleep(50);
-        }
+        };
+        process.BeginErrorReadLine();
+        if (!address.Task.Wait(TimeSpan.FromSeconds(15))) throw new InvalidOperationException("openboard-server didn't start.");
+        Url = $"http://{address.Task.Result}";
     }
 
     public ServerConnection Connection(string? token = null) => new(Url, token ?? AppToken);
@@ -115,7 +113,7 @@ public class ServerTests
         return condition();
     }
 
-    [SkippableFact]
+    [Fact]
     public void RemoteStoreAnswersLikeTheLocalOne()
     {
         using var server = new TempServer();
@@ -141,13 +139,13 @@ public class ServerTests
         Assert.Equal(CoreErrorKind.InvalidInput, invalid.Kind);
     }
 
-    [SkippableFact]
+    [Fact]
     public void TheModelLoadsAPageThroughTheServer()
     {
         using var server = new TempServer();
         using var store = server.Connect();
         SeedData.FillIfEmpty(store);
-        var model = new AppModel(store, Path.Combine(server.Folder, "unused.sqlite"), AppSettings.InMemory());
+        var model = new AppModel(store, AppSettings.InMemory());
         Assert.NotEmpty(model.Projects);
         Assert.NotEmpty(model.Tasks);
         var project = model.Projects[0];
@@ -156,14 +154,14 @@ public class ServerTests
         Assert.All(model.Tasks, task => Assert.Equal(project.Id, task.ProjectId));
     }
 
-    [SkippableFact]
+    [Fact]
     public void ChangesFromAnotherDeviceReachTheModel()
     {
         using var server = new TempServer();
         using var mine = server.Connect();
         using var other = server.Connect(listen: false);
         mine.CreateProject("Website");
-        var model = new AppModel(mine, Path.Combine(server.Folder, "unused.sqlite"), AppSettings.InMemory());
+        var model = new AppModel(mine, AppSettings.InMemory());
         Assert.True(WaitFor(() => mine.ConnectionState == ConnectionState.Connected), "the event stream connects");
         model.PollOutsideChanges();
 
@@ -184,20 +182,19 @@ public class ServerTests
         var todo = lanes.First(lane => lane.Status == TaskStatus.Todo);
         store.CreateTask(todo.Id, "Header", false);
         store.CreateTask(todo.Id, "Footer", false);
-        var model = new AppModel(store, Path.Combine(server.Folder, "unused.sqlite"), AppSettings.InMemory());
+        var model = new AppModel(store, AppSettings.InMemory());
         model.Destination = Destination.Project(project.Id);
         Assert.True(model.WaitForStore());
         return (server, store, model, todo, lanes.First(lane => lane.Status == TaskStatus.Done));
     }
 
-    [SkippableFact]
+    [Fact]
     public void EditsShowBeforeTheServerAnswersAndThenReachIt()
     {
         var (server, store, model, todo, done) = BoardOnServer();
         using (server)
         using (store)
         {
-            Assert.True(model.IsRemote);
             var header = model.Tasks.Single(task => task.Title == "Header");
 
             model.Save(header with { Priority = Priority.High });
@@ -216,7 +213,7 @@ public class ServerTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public void AFailedEditShowsWhyAndPutsTheServersStateBack()
     {
         var (server, store, model, _, _) = BoardOnServer();
@@ -235,7 +232,7 @@ public class ServerTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public void ArchivingLeavesTheBoardAtOnce()
     {
         var (server, store, model, todo, _) = BoardOnServer();
@@ -253,7 +250,7 @@ public class ServerTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public void PagesOpenFromWhatTheLastRefreshLoaded()
     {
         using var server = new TempServer();
@@ -261,7 +258,7 @@ public class ServerTests
         var first = store.CreateProject("Website");
         var second = store.CreateProject("Groceries");
         store.CreateTask(store.Lanes(second.Id).First(lane => lane.Status == TaskStatus.Todo).Id, "Milk", false);
-        var model = new AppModel(store, Path.Combine(server.Folder, "unused.sqlite"), AppSettings.InMemory());
+        var model = new AppModel(store, AppSettings.InMemory());
         model.Destination = Destination.Project(first.Id);
         Assert.True(model.WaitForStore());
 
@@ -273,7 +270,7 @@ public class ServerTests
         Assert.True(model.WaitForStore());
     }
 
-    [SkippableFact]
+    [Fact]
     public void SearchAndHistoryArriveInTheBackground()
     {
         var (server, store, model, _, _) = BoardOnServer();
@@ -292,7 +289,7 @@ public class ServerTests
         }
     }
 
-    [SkippableFact]
+    [Fact]
     public void BatchesKeepEachCallsOwnError()
     {
         using var server = new TempServer();
@@ -306,7 +303,7 @@ public class ServerTests
         Assert.Equal(CoreErrorKind.BadCall, Assert.Throws<CoreException>(() => nonsense.Value).Kind);
     }
 
-    [SkippableFact]
+    [Fact]
     public void TokensAreChecked()
     {
         using var server = new TempServer();
@@ -318,15 +315,20 @@ public class ServerTests
         Assert.Equal("Test PC", ServerSetup.Check(server.Connection()).TokenName);
     }
 
-    [SkippableFact]
-    public void CopiesThisPCsDataToTheServer()
+    [Fact]
+    public void TheModelRefusesAFileOnThisPC()
     {
-        using var server = new TempServer();
-        using var local = new TempStore(seeded: true);
-        using var remote = server.Connect(listen: false);
-        var summary = ServerSetup.CopyData(local.Store, remote, ImportMode.Replace);
-        Assert.Equal(local.Store.Projects(false).Count, (int)summary.Projects);
-        Assert.Equal(local.Store.Projects(false).Select(project => project.Key), remote.Projects(false).Select(project => project.Key));
+        var folder = Path.Combine(Path.GetTempPath(), "openboard-local-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            using var local = ProjectStore.Open(Path.Combine(folder, "OpenBoard.sqlite"));
+            Assert.Throws<ArgumentException>(() => new AppModel(local, AppSettings.InMemory()));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [Fact]

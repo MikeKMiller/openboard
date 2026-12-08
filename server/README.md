@@ -80,17 +80,16 @@ The design, and what is still to come, is in [`core/SERVER.md`](../core/SERVER.m
 
 ## Connect the Windows app
 
-1. Make a token for the PC in the container's console: `openboard-server token create "Desk PC"`.
-2. With the Pangolin client connected, open OpenBoard › Settings › Data and set **Keep data on** to
-   **OpenBoard server**.
-3. Enter the server address (for example `http://openboard.internal:8410`) and the token. The
-   token goes to Windows Credential Manager.
-4. Click **Test Connection**. On the first PC, click **Copy This PC's Data…** to move your projects
-   up.
-5. Click **Restart Now**. The app now opens the server's data, and changes from other devices or
-   agents show within a second.
+The Windows app keeps no data of its own; the server is its only store.
 
-If the server can't be reached at start, the app offers **Try Again** or **Use This PC's Data**.
+1. Make a token for the PC in the container's console: `openboard-server token create "Desk PC"`.
+2. Connect the Pangolin client and start OpenBoard. On first start it asks for the server address
+   (for example `http://openboard.internal:8410`) and the token, and checks them. The token goes
+   to Windows Credential Manager.
+3. To bring in projects from elsewhere, use Settings › Data › Import with an OpenBoard export file.
+
+Settings › Data changes the address or token; **Reconnect** restarts the app with them. If the server
+can't be reached at start, the app offers **Try Again** or **Change Server**.
 
 ## Connect an agent
 

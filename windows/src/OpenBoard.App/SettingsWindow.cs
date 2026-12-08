@@ -82,7 +82,6 @@ public sealed class SettingsWindow : Window
     {
         if (key == SettingKey.Appearance) root.RequestedTheme = shell.Root.RequestedTheme;
         if (key is SettingKey.AppIcon or SettingKey.AppIconLook) AppIcon.Apply(this, Settings);
-        if (key is SettingKey.LastBackupAt) DispatcherQueue.TryEnqueue(Render);
     }
 
     private void Render()
@@ -283,58 +282,16 @@ public sealed class SettingsWindow : Window
             Choice(SettingKey.DoneWindow, DoneWindow.Month, value => value.Title(), "setting-done-window"));
     }
 
-    /// <summary>What the last Test Connection or copy said, kept across renders of the pane.</summary>
+    /// <summary>What the last Test Connection said, kept across renders of the pane.</summary>
     private string? serverStatus;
 
+    /// <summary>The OpenBoard server, which holds every project (<c>server/README.md</c>): its address,
+    /// this PC's token, a connection test, and a restart to reconnect after changing them. Then import
+    /// and export of the JSON file format.</summary>
     private IEnumerable<FrameworkElement> Data()
     {
-        foreach (var element in ServerSection()) yield return element;
-        yield return Heading("This PC");
-        var reveal = Ui.Button("Show in File Explorer", () => Explorer.Select(Model.StorePath)).Id("setting-show-data");
-        yield return Card("Data file", Model.Store.IsRemote
-            ? $"{Model.StorePath}\nNot in use while the app uses the server."
-            : Model.StorePath, reveal, "");
-        yield return Heading("Backups");
-        yield return Card("Back up automatically every day", $"Backups are JSON exports kept next to your data. The newest {Backups.Kept} are kept.",
-            Switch(SettingKey.AutomaticBackups, "setting-backups"), "");
-        var last = Backups.LastBackup(Settings) is { } when ? when.ToString("g", CultureInfo.CurrentCulture) : "Never";
-        var show = Ui.Button("Show Backups", () =>
-        {
-            var folder = Backups.Folder(Model.StorePath);
-            Directory.CreateDirectory(folder);
-            Explorer.Open(folder);
-        }).Id("setting-show-backups");
-        var now = Ui.Button("Back Up Now", () =>
-        {
-            if (Backups.BackUp(Model)) Render();
-        }, accent: true).Id("setting-back-up-now");
-        yield return Card("Last backup", last, Ui.Row(8, show, now));
-        yield return Heading("Move your data");
-        var import = Ui.Button("Import…", () => _ = DataTransfer.Import(shell, this)).Id("setting-import");
-        var export = Ui.Button("Export…", () => _ = DataTransfer.Export(shell, this)).Id("setting-export");
-        yield return Card("Import or export", "Move your data to another computer or keep a copy anywhere. The file is the same JSON the Mac app reads.", Ui.Row(8, import, export), "");
-    }
-
-    /// <summary>Keeping the data on an OpenBoard server (<c>server/README.md</c>) instead of this PC: where,
-    /// with which token, a connection test, copying this PC's data up, and the restart that switches.</summary>
-    private IEnumerable<FrameworkElement> ServerSection()
-    {
-        var chosen = Settings.Choice(SettingKey.DataLocation, DataLocation.ThisPC);
-        var running = Model.Store.IsRemote ? DataLocation.Server : DataLocation.ThisPC;
-        var location = Choice(SettingKey.DataLocation, DataLocation.ThisPC, value => value.Title(), "setting-data-location");
-        location.SelectionChanged += (_, _) => DispatcherQueue.TryEnqueue(Render);
-        var where = running == DataLocation.Server
-            ? $"Now: your OpenBoard server at {Model.Store.Location}."
-            : "Now: this PC. An OpenBoard server shares your data with your other devices and agents.";
-        yield return Card("Keep data on", where, location, "");
-        if (chosen != running && !Program.Launch.IsTest)
-        {
-            yield return Card("Restart to switch", chosen == DataLocation.Server
-                    ? "OpenBoard opens the server's data when it starts again. This PC's file stays as it is."
-                    : "OpenBoard opens this PC's file when it starts again. The server keeps its data.",
-                Ui.Button("Restart Now", Restart, accent: true).Id("setting-restart"), "");
-        }
-        if (chosen != DataLocation.Server) yield break;
+        yield return Card("OpenBoard server", $"Connected to {Model.Store.Location}. Your projects are kept there, " +
+            "shared with your other devices and agents, and backed up by the server every day.", null, "");
 
         var address = new TextBox
         {
@@ -353,7 +310,7 @@ public sealed class SettingsWindow : Window
             try
             {
                 ServerCredentials.Write(secret);
-                serverStatus = "Token saved.";
+                serverStatus = "Token saved. Reconnect to use it.";
             }
             catch (InvalidOperationException error)
             {
@@ -361,39 +318,32 @@ public sealed class SettingsWindow : Window
             }
             DispatcherQueue.TryEnqueue(Render);
         };
-        var forget = Ui.Button("Forget", () =>
-        {
-            ServerCredentials.Delete();
-            serverStatus = "Token removed from this PC.";
-            Render();
-        }).Id("setting-server-forget");
-        forget.IsEnabled = hasToken;
         yield return Card("Token",
-            "Make one for this PC on the server: openboard-server token create \"Desk PC\". It is kept in Windows Credential Manager.",
-            Ui.Row(8, token, forget), "");
+            "Made for this PC on the server: openboard-server token create \"Desk PC\". It is kept in Windows Credential Manager.",
+            token, "");
 
         var test = Ui.Button("Test Connection", () => _ = TestConnection(address.Text)).Id("setting-server-test");
-        var copy = Ui.Button("Copy This PC’s Data…", () => _ = CopyToServer(address.Text)).Id("setting-server-copy");
-        yield return Card("Connection", serverStatus ?? "Test the address and token, then copy this PC’s projects to the server if it is new.",
-            Ui.Row(8, test, copy), "");
-        yield return Footnote("The server keeps its own backups. The backups below still run on this PC, as a copy of the server’s data.");
-    }
+        var reconnect = Ui.Button("Reconnect", Restart, accent: true).Id("setting-server-reconnect");
+        yield return Card("Connection", serverStatus ?? "Test a new address or token, then reconnect to use it.",
+            Ui.Row(8, test, reconnect), "");
 
-    private ServerConnection? Connection(string address)
-    {
-        Settings.Set(SettingKey.ServerUrl, address.Trim());
-        if (ServerCredentials.Read() is not { Length: > 0 } token)
-        {
-            serverStatus = "Enter this PC’s token first.";
-            Render();
-            return null;
-        }
-        return new ServerConnection(address, token);
+        yield return Heading("Move your data");
+        var import = Ui.Button("Import…", () => _ = DataTransfer.Import(shell, this)).Id("setting-import");
+        var export = Ui.Button("Export…", () => _ = DataTransfer.Export(shell, this)).Id("setting-export");
+        yield return Card("Import or export", "Bring an OpenBoard export file into the server, or save a copy of everything as a file. The file is the same JSON the Mac app reads.",
+            Ui.Row(8, import, export), "");
     }
 
     private async Task TestConnection(string address)
     {
-        if (Connection(address) is not { } connection) return;
+        Settings.Set(SettingKey.ServerUrl, address.Trim());
+        if (ServerCredentials.Read() is not { Length: > 0 } secret)
+        {
+            serverStatus = "Enter this PC’s token first.";
+            Render();
+            return;
+        }
+        var connection = new ServerConnection(address, secret);
         serverStatus = "Connecting…";
         Render();
         try
@@ -408,65 +358,7 @@ public sealed class SettingsWindow : Window
         Render();
     }
 
-    /// <summary>Copies the projects in this PC's file to the server: all of them, merged with what the
-    /// server has or replacing it.</summary>
-    private async Task CopyToServer(string address)
-    {
-        if (Connection(address) is not { } connection) return;
-        ProjectStore? opened = null;
-        ProjectStore? connected = null;
-        try
-        {
-            var source = Model.Store.IsRemote ? opened = ProjectStore.Open(Model.StorePath) : Model.Store;
-            var target = Model.Store.IsRemote ? Model.Store : connected = ProjectStore.Connect(connection, listen: false);
-            var (onServer, mine) = await Task.Run(() =>
-            {
-                if (connected is not null) ServerSetup.Check(connection);
-                return (target.Projects(true).Count, source.Projects(true).Count);
-            });
-            shell.Activate();
-            var question = new ContentDialog
-            {
-                Title = $"Copy {Day.Counted((uint)mine, "project")} to the server?",
-                Content = new TextBlock
-                {
-                    Text = onServer == 0
-                        ? "The server has no projects yet. This PC’s projects and work items go to it, with their history. This PC’s file doesn’t change."
-                        : $"The server already has {Day.Counted((uint)onServer, "project")}. Merge adds this PC’s projects and updates the ones the server has. Replace All deletes the server’s data first; the server keeps its own backups.",
-                    TextWrapping = TextWrapping.Wrap,
-                },
-                PrimaryButtonText = onServer == 0 ? "Copy" : "Merge",
-                SecondaryButtonText = onServer == 0 ? "" : "Replace All",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Primary,
-            }.Id("server-copy-question");
-            var answer = await shell.ShowDialog(question);
-            ImportMode? mode = answer switch
-            {
-                ContentDialogResult.Primary => onServer == 0 ? ImportMode.Replace : ImportMode.Merge,
-                ContentDialogResult.Secondary => ImportMode.Replace,
-                _ => null,
-            };
-            if (mode is not { } chosenMode) return;
-            serverStatus = "Copying…";
-            Render();
-            var summary = await Task.Run(() => ServerSetup.CopyData(source, target, chosenMode));
-            serverStatus = $"Copied {Day.Counted(summary.Projects, "project")} and {Day.Counted(summary.Tasks, "task")} to the server.";
-            if (Model.Store.IsRemote) Model.Reload();
-        }
-        catch (CoreException error)
-        {
-            serverStatus = error.Message;
-        }
-        finally
-        {
-            opened?.Dispose();
-            connected?.Dispose();
-        }
-        Render();
-    }
-
-    /// <summary>Starts OpenBoard again, which opens the data where Settings now says.</summary>
+    /// <summary>Starts OpenBoard again, which connects with the address and token now in Settings.</summary>
     private static void Restart()
     {
         if (Environment.ProcessPath is { } path)

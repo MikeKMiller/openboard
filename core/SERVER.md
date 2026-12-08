@@ -5,8 +5,11 @@ Status: in progress.
 - **Built** (in `server/`, set up as `server/README.md` describes):
   - phases 1 and 2: the server, its app API, tokens, History sources, MCP
   - the Docker image and the workflow that publishes it, from phase 7
-- **Phase 3 built:** the Windows app as a client.
-  - Every store call goes to the server, on a background thread, in order.
+- **Phase 3 built:** the Windows app as a client of the server, its only store.
+  - The app keeps no data of its own: no local file, no local mode, no backups on the PC.
+  - On first start it asks for the server's address and this PC's token. If the server can't be
+    used, it offers Try Again or Change Server.
+  - Store work runs on a background thread, in order.
   - A refresh loads every project's data in one batch and keeps it, so switching pages needs no
     round trip.
   - Everyday edits show at once and are sent after: saving fields, moving cards, labels,
@@ -14,14 +17,15 @@ Status: in progress.
   - A failed edit shows why and puts the server's state back.
   - Changes elsewhere show within a second.
   - A bar says when the server can't be reached.
-  - Settings › Data switches between this PC and the server, tests the connection, and copies
-    this PC's data up.
+  - The C# tests and the Windows UI tests run against a real `openboard-server`.
 - **Not built yet:**
   - the rest of phase 3:
     - editing turned off while the server is out of reach
     - a UI test run in server mode
     - rarer actions still wait for one round trip: creating or renaming projects, lanes, labels,
       and modules, import, export
+  - the `openboard` command bundled with the Windows app still works only on a file; phase 4
+    points it at the server
   - phase 4: `openboard --server`
   - phases 5 and 6: assignees
   - from phase 7: the Unraid template
@@ -349,7 +353,8 @@ place, and Android is only a UI.
 3. **MCP:** public only at `/mcp` on its own port, with no delete tool; OAuth for claude.ai
    connectors left for later.
 4. **Offline:** the apps show the last loaded page read-only when the server can't be reached.
-5. **Local mode stays** in the apps as an option.
+5. **No local mode (decided):** the server is the only store. The Windows app keeps no data of its
+   own.
 6. **Assignees:** names only, shared by all projects, one per work item. Agents can be tied to
    their token, which shows who made each change and when an agent is working right now.
 7. **"No members" rule:** dropped from `AGENTS.md` in favor of sign-in-free assignees.
