@@ -3,7 +3,14 @@ using System.Text.Json.Nodes;
 
 namespace OpenBoard.Core;
 
-public enum CoreErrorKind { Storage, NotFound, InvalidInput, Import, BadCall }
+public enum CoreErrorKind
+{
+    Storage, NotFound, InvalidInput, Import, BadCall,
+    /// <summary>The OpenBoard server couldn't be reached, or broke off.</summary>
+    Connection,
+    /// <summary>The OpenBoard server refused the token.</summary>
+    Refused,
+}
 
 public sealed class CoreException : Exception
 {
@@ -18,11 +25,52 @@ public sealed class ProjectStore : IDisposable
 {
     public const string InMemory = ":memory:";
 
-    private readonly Native.StoreHandle handle;
+    private readonly IStoreTransport transport;
 
-    private ProjectStore(Native.StoreHandle handle) => this.handle = handle;
+    private ProjectStore(IStoreTransport transport, string location)
+    {
+        this.transport = transport;
+        Location = location;
+    }
 
-    public static ProjectStore Open(string path) => new(Native.Open(path));
+    /// <summary>Opens the store file at <paramref name="path"/> on this PC.</summary>
+    public static ProjectStore Open(string path) => new(new LocalTransport(path), path);
+
+    /// <summary>Uses the store on an OpenBoard server. Nothing is sent yet: <see cref="ServerInfo"/>
+    /// checks the address and token. <paramref name="listen"/> follows the server's change events,
+    /// which <see cref="DataVersion"/> reports.</summary>
+    public static ProjectStore Connect(ServerConnection connection, bool listen = true)
+    {
+        var remote = new RemoteTransport(connection, listen);
+        return new ProjectStore(remote, remote.BaseUri.ToString());
+    }
+
+    /// <summary>The store file's path, or the server's address.</summary>
+    public string Location { get; }
+
+    public bool IsRemote => transport is RemoteTransport;
+
+    public ConnectionState ConnectionState => transport is RemoteTransport remote ? remote.State : ConnectionState.Local;
+
+    /// <summary>Asks the server who it is and whom this token belongs to, and checks the token can run
+    /// the app.</summary>
+    public ServerInfo ServerInfo()
+    {
+        if (transport is not RemoteTransport remote) throw new CoreException(CoreErrorKind.BadCall, "This store is a file on this PC, not a server.");
+        var info = remote.Info();
+        if (info.ApiVersion != RemoteTransport.ApiVersion)
+        {
+            throw new CoreException(CoreErrorKind.Connection, info.ApiVersion > RemoteTransport.ApiVersion
+                ? "The OpenBoard server is newer than this app. Update OpenBoard on this PC."
+                : "The OpenBoard server is older than this app. Update the server's container.");
+        }
+        if (info.TokenScope != "app")
+        {
+            throw new CoreException(CoreErrorKind.Refused,
+                $"The token '{info.TokenName}' is for agents ({info.TokenScope}). Make one for this PC with: openboard-server token create \"This PC\"");
+        }
+        return info;
+    }
 
     public static string DefaultPath() => Native.DefaultStorePath();
 
@@ -30,7 +78,7 @@ public sealed class ProjectStore : IDisposable
 
     public static string AgentGuide() => Native.Guide();
 
-    public void Dispose() => handle.Dispose();
+    public void Dispose() => transport.Dispose();
 
 
     public List<Project> Projects(bool includeArchived) => Call<List<Project>>("projects", new { include_archived = includeArchived });
@@ -94,7 +142,9 @@ public sealed class ProjectStore : IDisposable
     public List<Pin> MovePin(string id, int index) => Call<List<Pin>>("move_pin", new { id, index = Index(index) });
 
 
-    public long DataVersion() => Call<long>("data_version", null);
+    /// <summary>Changes when someone else changed the store: another program on the file, or, on a
+    /// server, anyone (this app included). It costs no round trip on a server.</summary>
+    public long DataVersion() => transport is RemoteTransport remote ? remote.Revision : Call<long>("data_version", null);
     public string ExportJson() => Call<string>("export_json", null);
     public string ExportProjectJson(string projectId) => Call<string>("export_project_json", new { project_id = projectId });
     public ImportSummary ImportJson(string json, ImportMode mode) => Call<ImportSummary>("import_json", new { json, mode });
@@ -110,11 +160,28 @@ public sealed class ProjectStore : IDisposable
         return (ok is null ? default : ok.Deserialize<T>(Json.Options)) ?? throw new CoreException(CoreErrorKind.Storage, $"The store answered {method} with nothing.");
     }
 
-    private JsonNode? Answer(string method, object? arguments)
+    private JsonNode? Answer(string method, object? arguments) =>
+        Unwrap(method, transport.Call(method, arguments is null ? null : JsonSerializer.Serialize(arguments, Json.Options)));
+
+    /// <summary>Starts a set of calls that go to the store together: one round trip on a server.</summary>
+    public StoreBatch Batch() => new(this);
+
+    internal IReadOnlyList<string> CallMany(IReadOnlyList<(string Method, string? Arguments)> calls) => transport.CallMany(calls);
+
+    internal static string? Serialize(object? arguments) => arguments is null ? null : JsonSerializer.Serialize(arguments, Json.Options);
+
+    internal static JsonNode? Unwrap(string method, string text)
     {
-        var json = arguments is null ? null : JsonSerializer.Serialize(arguments, Json.Options);
-        var answer = JsonNode.Parse(Native.Call(handle, method, json)) as JsonObject
-            ?? throw new CoreException(CoreErrorKind.Storage, $"The store answered {method} with something other than an object.");
+        JsonObject answer;
+        try
+        {
+            answer = JsonNode.Parse(text) as JsonObject
+                ?? throw new CoreException(CoreErrorKind.Storage, $"The store answered {method} with something other than an object.");
+        }
+        catch (JsonException)
+        {
+            throw new CoreException(CoreErrorKind.Storage, $"The store's answer to {method} is not JSON.");
+        }
         if (answer["error"] is JsonObject error)
         {
             var kind = (string?)error["kind"] switch
@@ -123,10 +190,73 @@ public sealed class ProjectStore : IDisposable
                 "invalid_input" => CoreErrorKind.InvalidInput,
                 "import" => CoreErrorKind.Import,
                 "bad_call" => CoreErrorKind.BadCall,
+                "unauthorized" => CoreErrorKind.Refused,
                 _ => CoreErrorKind.Storage,
             };
             throw new CoreException(kind, (string?)error["message"] ?? "The store reported an error.");
         }
         return answer["ok"];
     }
+}
+
+/// <summary>Calls collected to send together. Add them, <see cref="Run"/>, then read each
+/// <see cref="Pending{T}.Value"/>, which throws that call's own error.</summary>
+public sealed class StoreBatch
+{
+    private readonly ProjectStore store;
+    private readonly List<(string Method, string? Arguments)> calls = new();
+    private readonly List<Action<string>> answers = new();
+
+    internal StoreBatch(ProjectStore store) => this.store = store;
+
+    public int Count => calls.Count;
+
+    public Pending<T> Add<T>(string method, object? arguments)
+    {
+        var pending = new Pending<T>();
+        calls.Add((method, ProjectStore.Serialize(arguments)));
+        answers.Add(text =>
+        {
+            try
+            {
+                var ok = ProjectStore.Unwrap(method, text);
+                pending.Resolve((ok is null ? default : ok.Deserialize<T>(Json.Options))
+                    ?? throw new CoreException(CoreErrorKind.Storage, $"The store answered {method} with nothing."));
+            }
+            catch (CoreException error)
+            {
+                pending.Fail(error);
+            }
+        });
+        return pending;
+    }
+
+    public Pending<List<Project>> Projects(bool includeArchived) => Add<List<Project>>("projects", new { include_archived = includeArchived });
+    public Pending<List<Pin>> Pins(string projectId) => Add<List<Pin>>("pins", new { project_id = projectId });
+    public Pending<List<Lane>> Lanes(string projectId) => Add<List<Lane>>("lanes", new { project_id = projectId });
+    public Pending<List<TaskLabel>> Labels(string projectId) => Add<List<TaskLabel>>("labels", new { project_id = projectId });
+    public Pending<List<Module>> Modules(string projectId) => Add<List<Module>>("modules", new { project_id = projectId });
+    public Pending<List<TaskItem>> Tasks(string projectId) => Add<List<TaskItem>>("tasks", new { project_id = projectId });
+
+    /// <summary>Sends the calls. Throws only when none could be answered (the server is out of reach);
+    /// a call that failed on its own keeps its error for its <see cref="Pending{T}"/>.</summary>
+    public void Run()
+    {
+        if (calls.Count == 0) return;
+        var texts = store.CallMany(calls);
+        for (var index = 0; index < answers.Count; index++) answers[index](texts[index]);
+    }
+}
+
+public sealed class Pending<T>
+{
+    private T? value;
+    private CoreException? error;
+    private bool done;
+
+    internal void Resolve(T result) { value = result; done = true; }
+    internal void Fail(CoreException failure) { error = failure; done = true; }
+
+    public T Value => error is not null ? throw error
+        : done ? value! : throw new CoreException(CoreErrorKind.BadCall, "The batch hasn't run yet.");
 }

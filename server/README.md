@@ -78,6 +78,20 @@ The design, and what is still to come, is in [`core/SERVER.md`](../core/SERVER.m
 - **Version.** Use Pangolin 1.22.0 or later. Earlier versions have a sign-in bypass through share
   links (CVE-2026-72001).
 
+## Connect the Windows app
+
+1. Make a token for the PC in the container's console: `openboard-server token create "Desk PC"`.
+2. With the Pangolin client connected, open OpenBoard › Settings › Data and set **Keep data on** to
+   **OpenBoard server**.
+3. Enter the server address (for example `http://openboard.internal:8410`) and the token. The
+   token goes to Windows Credential Manager.
+4. Click **Test Connection**. On the first PC, click **Copy This PC's Data…** to move your projects
+   up.
+5. Click **Restart Now**. The app now opens the server's data, and changes from other devices or
+   agents show within a second.
+
+If the server can't be reached at start, the app offers **Try Again** or **Use This PC's Data**.
+
 ## Connect an agent
 
 ```

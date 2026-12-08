@@ -120,8 +120,8 @@ public sealed class AppModel : INotifyPropertyChanged
         {
             destination = Destination.Project(id);
         }
+        ConnectionState = store.ConnectionState;
         Reload();
-        seenDataVersion = Attempt(() => store.DataVersion());
     }
 
     private bool Set<T>(ref T field, T value, [CallerMemberName] string name = "")
@@ -315,47 +315,72 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public void ReloadPins()
     {
-        var loaded = new Dictionary<string, List<Pin>>();
-        foreach (var project in Projects)
-        {
-            List<Pin> pins;
-            try { pins = Store.Pins(project.Id); }
-            catch (CoreException) { pins = new List<Pin>(); }
-            if (pins.Count > 0) loaded[project.Id] = pins;
-        }
-        pinsByProject = loaded;
+        var batch = Store.Batch();
+        var pins = AddPins(batch);
+        if (!Attempt(batch.Run)) return;
+        ApplyPins(pins);
         Reloaded?.Invoke();
     }
 
+    private List<(string ProjectId, Pending<List<Pin>> Pins)> AddPins(StoreBatch batch) =>
+        Projects.Select(project => (project.Id, batch.Pins(project.Id))).ToList();
 
+    private void ApplyPins(List<(string ProjectId, Pending<List<Pin>> Pins)> pending)
+    {
+        var loaded = new Dictionary<string, List<Pin>>();
+        foreach (var (projectId, pins) in pending)
+        {
+            List<Pin> list;
+            try { list = pins.Value; }
+            catch (CoreException) { list = new List<Pin>(); }
+            if (list.Count > 0) loaded[projectId] = list;
+        }
+        pinsByProject = loaded;
+    }
+
+
+    /// <summary>Loads everything the window shows again. On a server this is two round trips: the
+    /// projects, then their pins and the page's work items together.</summary>
     public void Reload()
     {
         Projects = Attempt(() => Store.Projects(false)) ?? new List<Project>();
         Changed(nameof(Projects));
-        ReloadPins();
         if (destination.ProjectId is { } id && Projects.All(project => project.Id != id))
         {
             Destination = Destination.Home;
         }
-        ReloadTasks();
+        var batch = Store.Batch();
+        var pins = AddPins(batch);
+        var page = AddPage(batch);
+        if (Attempt(batch.Run))
+        {
+            ApplyPins(pins);
+            ApplyPage(page);
+        }
+        // A server reports this app's own changes too; what was just loaded already has them.
+        seenDataVersion = Attempt(() => Store.DataVersion());
     }
 
     public void ReloadTasks()
     {
-        if (destination.ProjectId is { } id)
-        {
-            Lanes = Attempt(() => Store.Lanes(id)) ?? new List<Lane>();
-            Labels = Attempt(() => Store.Labels(id)) ?? new List<TaskLabel>();
-            Modules = Attempt(() => Store.Modules(id)) ?? new List<Module>();
-            Tasks = Attempt(() => Store.Tasks(id)) ?? new List<TaskItem>();
-        }
-        else
-        {
-            Lanes = Array.Empty<Lane>();
-            Labels = Array.Empty<TaskLabel>();
-            Modules = Array.Empty<Module>();
-            Tasks = Projects.SelectMany(project => Attempt(() => Store.Tasks(project.Id)) ?? new List<TaskItem>()).ToList();
-        }
+        var batch = Store.Batch();
+        var page = AddPage(batch);
+        if (Attempt(batch.Run)) ApplyPage(page);
+    }
+
+    private sealed record PageLoad(
+        Pending<List<Lane>>? Lanes, Pending<List<TaskLabel>>? Labels, Pending<List<Module>>? Modules, List<Pending<List<TaskItem>>> Tasks);
+
+    private PageLoad AddPage(StoreBatch batch) => destination.ProjectId is { } id
+        ? new PageLoad(batch.Lanes(id), batch.Labels(id), batch.Modules(id), new() { batch.Tasks(id) })
+        : new PageLoad(null, null, null, Projects.Select(project => batch.Tasks(project.Id)).ToList());
+
+    private void ApplyPage(PageLoad page)
+    {
+        Lanes = page.Lanes is null ? Array.Empty<Lane>() : Attempt(() => page.Lanes.Value) ?? new List<Lane>();
+        Labels = page.Labels is null ? Array.Empty<TaskLabel>() : Attempt(() => page.Labels.Value) ?? new List<TaskLabel>();
+        Modules = page.Modules is null ? Array.Empty<Module>() : Attempt(() => page.Modules.Value) ?? new List<Module>();
+        Tasks = page.Tasks.SelectMany(tasks => Attempt(() => tasks.Value) ?? new List<TaskItem>()).ToList();
         LabelFilter = LabelFilter.Where(id => Labels.Any(label => label.Id == id)).ToHashSet();
         if (ModuleFilter is { } module && Modules.All(item => item.Id != module)) ModuleFilter = null;
         tasksByLane = Tasks.GroupBy(task => task.LaneId).ToDictionary(group => group.Key, group => group.ToList());
@@ -366,8 +391,19 @@ public sealed class AppModel : INotifyPropertyChanged
         Reloaded?.Invoke();
     }
 
+    /// <summary>Whether the data is on this PC, or how the connection to the server is.</summary>
+    public ConnectionState ConnectionState { get; private set; } = ConnectionState.Local;
+
+    /// <summary>Called once a second: reloads when someone else changed the store, and notes changes in
+    /// the connection to the server.</summary>
     public bool PollOutsideChanges()
     {
+        var state = Store.ConnectionState;
+        if (state != ConnectionState)
+        {
+            ConnectionState = state;
+            Changed(nameof(ConnectionState));
+        }
         long version;
         try { version = Store.DataVersion(); }
         catch (CoreException) { return false; }

@@ -5,8 +5,19 @@ Status: in progress.
 - **Built** (in `server/`, set up as `server/README.md` describes):
   - phases 1 and 2: the server, its app API, tokens, History sources, MCP
   - the Docker image and the workflow that publishes it, from phase 7
+- **Phase 3, first part, built:** the Windows app as a client.
+  - Every store call goes to the server.
+  - Page loads are batched.
+  - Changes elsewhere show within a second.
+  - A bar says when the server can't be reached.
+  - Settings › Data switches between this PC and the server, tests the connection, and copies
+    this PC's data up.
 - **Not built yet:**
-  - phase 3: the Windows app as a client
+  - the rest of phase 3:
+    - calls off the UI thread
+    - changes shown before the server answers
+    - editing turned off while the server is out of reach
+    - a UI test run in server mode
   - phase 4: `openboard --server`
   - phases 5 and 6: assignees
   - from phase 7: the Unraid template

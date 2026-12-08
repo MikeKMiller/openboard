@@ -38,6 +38,10 @@ public static class SettingKey
     public const string PageCornerRadius = "pageCornerRadius";
     public const string PageFrameInFullScreen = "pageFrameInFullScreen";
     public const string WindowBounds = "windowBounds";
+    /// <summary>Where the data is: this PC's file or an OpenBoard server. The token is in Windows
+    /// Credential Manager, never in settings.</summary>
+    public const string DataLocation = "dataLocation";
+    public const string ServerUrl = "serverURL";
 }
 
 public static class Sidebar
@@ -77,6 +81,8 @@ public sealed class AppSettings
         [SettingKey.NewTaskPosition] = "bottom",
         [SettingKey.ConfirmDeletes] = true,
         [SettingKey.AutomaticBackups] = true,
+        [SettingKey.DataLocation] = "thisPC",
+        [SettingKey.ServerUrl] = "",
         [SettingKey.SwipeBetweenProjects] = true,
         [SettingKey.ThemeTint] = "window",
         [SettingKey.SidebarShowsPlanning] = true,
@@ -242,6 +248,8 @@ public enum NewTaskPosition { Top, Bottom }
 
 public enum ThemeTint { Window, Sidebar, Off }
 
+public enum DataLocation { ThisPC, Server }
+
 public enum SettingsTab { General, Appearance, Sidebar, Board, Data, Icon }
 
 public enum AppIconStyle { Columns, Roadmap, Checkmark, Stack, Cycle, Forward, Modules, Progress, Checklist, Focus }
@@ -270,6 +278,7 @@ public static class SettingTitles
         _ => null,
     };
 
+    public static string Title(this DataLocation value) => value == DataLocation.Server ? "OpenBoard server" : "This PC";
     public static string Title(this LaunchPage value) => value == LaunchPage.Home ? "Home" : "Last viewed project";
     public static string Title(this WorkLayout value) => value == WorkLayout.List ? "List" : "Kanban";
     public static string Glyph(this WorkLayout value) => value == WorkLayout.List ? "" : "";

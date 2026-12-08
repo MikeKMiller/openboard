@@ -65,5 +65,20 @@ public sealed record Launch(string StorePath, string SettingsPath, bool IsTest, 
         return new Launch(store, Path.Combine(Path.GetDirectoryName(store)!, "settings.json"), false, false, null);
     }
 
+    /// <summary>The OpenBoard server to use, or null for the file on this PC. Test runs use one only when
+    /// <c>APP_SERVER_URL</c> and <c>APP_SERVER_TOKEN</c> name it.</summary>
+    public ServerConnection? Server(AppSettings settings)
+    {
+        if (IsTest)
+        {
+            var url = Environment.GetEnvironmentVariable("APP_SERVER_URL");
+            var token = Environment.GetEnvironmentVariable("APP_SERVER_TOKEN");
+            return string.IsNullOrEmpty(url) ? null : new ServerConnection(url, token ?? "");
+        }
+        return settings.Choice(SettingKey.DataLocation, DataLocation.ThisPC) == DataLocation.Server
+            ? new ServerConnection(settings.String(SettingKey.ServerUrl), ServerCredentials.Read() ?? "")
+            : null;
+    }
+
     public AppSettings LoadSettings() => IsTest ? AppSettings.ForTest(SettingsPath, Assignments) : AppSettings.Load(SettingsPath);
 }

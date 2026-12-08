@@ -24,6 +24,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | 1.9 | App reloads within ~1 s after another connection writes (`data_version`) | Same 1 s poll, skipped while dragging/renaming/drafting | C, U |
 | 1.10 | Swift↔Rust bridge (UniFFI) | C ABI JSON bridge (`core/src/ffi.rs`): panic-safe, null-safe, owned strings freed by Rust; C# `ProjectStore` wrapper | R, C |
 | 1.11 | The command reachable from a shell (`~/.local/bin/openboard` link) | Settings › General › "Add openboard to PATH" (user PATH) | U (button present) |
+| 1.12 | (Windows first) Data on an OpenBoard server instead of this PC (`core/SERVER.md`) | `RemoteTransport` under the same `ProjectStore`; Settings › Data (address, token in Credential Manager, Test Connection, Copy This PC's Data, restart to switch); live reload from the server's events; connection bar | C (`ServerTests`) |
 
 ## 2. Window and chrome
 
