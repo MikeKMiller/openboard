@@ -1,141 +1,127 @@
 <p align="center">
-  <img src="site/shared/icons/columns-light.png" alt="" width="96" height="96">
+  <img src="templates/openboard.png" alt="" width="96" height="96">
 </p>
 
 <h1 align="center">OpenBoard</h1>
 
 <p align="center"><b>Plan. Organize. Execute.</b><br>
-A small, native project manager for one person, on your Mac, with room for your AI agents.</p>
+A self-hosted project manager for one person: your projects live on your own server, every device
+shows the same board, and your AI agents work on it too.</p>
 
 <p align="center">
-  <a href="https://github.com/igorsyrbu/openboard/releases/latest/download/OpenBoard.dmg">Download for Mac</a> ·
-  <a href="#build-from-source">Build from source</a> ·
-  <a href="https://igorsyrbu.github.io/openboard/">Website</a>
+  <a href="#the-server-on-unraid">Server (Unraid app)</a> ·
+  <a href="#the-windows-app">Windows app</a> ·
+  <a href="#agents">Agents</a> ·
+  <a href="#build-from-source">Build from source</a>
 </p>
 
 <p align="center"><img src="site/shared/shots/readme-board.webp" alt="OpenBoard: a project's board in Kanban, with its modules and labels in the sidebar on a lavender theme." width="900"></p>
 
-No accounts, no cloud, no seats. Your data stays in one file on your Mac, and you can export it as
-JSON whenever you like.
+No accounts and no cloud service: the data is one SQLite file on your server, reachable only through
+your own VPN ([Pangolin](https://github.com/fosrl/pangolin)). Each device and each agent has its own
+token, and every change records who made it.
 
-| The whole app | CPU when idle | Memory when idle | Accounts to make |
-| --- | --- | --- | --- |
-| 3.6 MB | 0.03% | 45 MB | 0 |
+## How it fits together
 
-Measured on a MacBook Air (M1, 16 GB) with sample data: the installed app (agent command included),
-then CPU and memory a minute after launch with the window open.
+```text
+ Windows PCs ─── Pangolin (private) ───▶  OpenBoard server  ◀─── Pangolin (public, /mcp only) ─── agents
+ (OpenBoard app)                           Unraid app, :8410 app API
+                                           :8411 MCP for agents
+                                           one SQLite file, daily backups
+```
+
+- **The server** holds every project. It is an Unraid app: one container, set up from its template.
+- **The Windows app** keeps no data of its own. It connects to the server at start, shows changes
+  from other devices and agents within a second, and shows your edits at once while it sends them.
+- **Agents** (Claude, Codex, any MCP client) use the server's MCP endpoint with their own token.
+  They can list, create, change, archive, and restore work items, never delete, and each change
+  they make is named in the work item's history.
 
 ## Features
 
 - **Kanban or List.** Backlog as the first column, your own lanes after it. Drag a card and the
-  lane makes room; ⌘] and ⌘[ move it a lane, ⌘↩ marks it done.
+  lane makes room; keyboard shortcuts move it a lane or mark it done.
 - **Work items** with ids like `WEB-12`, four types, five priorities, colored labels, due dates,
-  modules, and notes. Click a title to rename it in place (⇧⌘R).
-- **Task panel** beside the board with Details and **History**: every change to a work item, one
-  entry per change, what it was and what it became, with the time.
-- **Projects as spaces.** The sidebar shows one project at a time: Overview, Work items, Modules,
-  and Labels, then pins and folding sections. Swipe two fingers to the next project (⌥⌘→, ⌃1–⌃9)
-  and the window takes its colors.
-- **A theme per project**: up to three colors, a light or dark sidebar, transparency, and grain,
-  with an SF Symbol or any emoji as its icon (⇧⌘T, ⌃⌘I).
-- **Home** (⌘0): what's overdue, due this week, and in progress across every project. Each
-  project's Overview, Modules, and Labels show how much is done.
-- **⌘K** searches every project (titles, ids, notes, labels, modules; words in any order, any
-  language), finds settings, and runs commands.
-- **Window**: ⌘S hides the sidebar and the window buttons with it, and it peeks in from the left
-  edge; the sidebar resizes by its edge; the page sits in a frame on the theme (⌥⌘F). Liquid Glass
-  on macOS 26, with glass or solid cards.
+  modules, and Markdown notes.
+- **History** on every work item: each change, what it was and what it became, when, and which
+  device or agent made it.
+- **Projects as spaces.** The sidebar shows one project at a time: Overview, Board, Modules, and
+  Labels, then pins and folding sections. Each project has its own theme and icon.
+- **Home**: what's overdue, due this week, and in progress across every project.
+- **Search** across every project (titles, ids, notes, labels, modules), plus a command bar.
 - **Archive** work items: off the board and out of search, history kept, back in a click.
-- **Your data**: one SQLite file, export everything or one project as JSON (⇧⌘E, ⌥⌘E), import
-  merged or replacing (⇧⌘I), and a daily JSON backup.
-- **Settings**: light, dark, or system; accent color; card density and what cards show; ten app
-  icons in black and white.
-- **Agents**: the `openboard` command and its MCP server let Claude, Codex, or any agent list,
-  add, edit, move, and archive work items. The app shows each change within a second. See
-  [AGENTS.md](AGENTS.md).
+- **Your data**: import and export everything or one project as JSON; the server keeps 30 daily
+  backups.
 - **Keyboard first**: every action has a menu item and a shortcut.
 
-Try it with test data: File › Import… and pick `samples/sample-data.json`.
+## The server on Unraid
 
-## Install
+1. **Install** OpenBoard from the Apps tab (once it's listed in Community Applications). Until then,
+   fetch the template once in Unraid's terminal and add it from the Docker tab:
 
-**Download** the [latest DMG](https://github.com/igorsyrbu/openboard/releases/latest/download/OpenBoard.dmg),
-open it, and drag OpenBoard into Applications. The app isn't notarized, so the first time you open
-it macOS says it can't check the developer: open System Settings › Privacy & Security, scroll
-down, and click **Open Anyway**. You only do this once.
+   ```bash
+   wget -O /boot/config/plugins/dockerMan/templates-user/my-OpenBoard.xml \
+     https://raw.githubusercontent.com/MikeKMiller/openboard/main/templates/openboard-server.xml
+   ```
 
-Updates will install themselves in a later release. Until then, download the new DMG from
-[Releases](https://github.com/igorsyrbu/openboard/releases) and replace the app; your data stays
-where it is.
+   Then Docker › Add Container › Template: **OpenBoard**.
+2. **Apply** with the defaults: data in `/mnt/user/appdata/openboard`, the app API on port 8410, MCP
+   on port 8411. The image (`ghcr.io/mikekmiller/openboard-server`) is public, so there's nothing to
+   log in to.
+3. **First token:** open the app's **Logs**. On its first start the server prints a token named
+   "First PC", once. Make more in the app's **Console**:
 
-## Linux
+   ```bash
+   openboard-server token create "Laptop"
+   openboard-server token create "Claude" --scope agent
+   ```
 
-The same Rust core with a GTK 4 window, in `linux/`. Ubuntu 24.04 or later (GTK 4.12 or later).
+4. **Pangolin:** point a private resource at the Unraid server's address, port 8410, for your PCs.
+   If agents outside your network need it, publish port 8411 with a rule that allows only `/mcp`.
 
-From a release: download `OpenBoard-linux-x86_64.tar.gz` from the
-[latest release](https://github.com/igorsyrbu/openboard/releases/latest), unpack it, and run
-`./install.sh` in the `OpenBoard` folder.
+Everything else (settings, backups and restores, the API) is in [server/README.md](server/README.md).
 
-From the source:
+## The Windows app
+
+On first start the app asks for the server's address inside Pangolin (for example
+`http://openboard.internal:8410`) and the PC's token, checks them, and opens your board. The token
+is kept in Windows Credential Manager. Settings › Data changes the address or token.
+
+- **Get it:** each build on `main` produces `OpenBoard-windows-x64` and `-arm64` (Actions › Windows ›
+  the run's artifacts). Pushing a version tag (`v1.0.0`) attaches the zips to a release.
+- **Run it:** unzip anywhere and run `OpenBoard.exe`. Windows 10 version 2004 or later (Windows 11 for
+  Mica). The zip includes the .NET and Windows App SDK runtimes; the Rust library needs the
+  [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+- **Shortcuts** use Ctrl where the Mac uses ⌘: Ctrl K search and commands, Ctrl N new work item,
+  Ctrl 0 Home, Ctrl S sidebar, Alt 1 to 9 switch projects.
+
+## Agents
+
+Make an agent token on the server, then connect any MCP client to the server's MCP endpoint:
 
 ```bash
-sudo apt install build-essential libgtk-4-dev   # and Rust: https://rustup.rs
-git clone https://github.com/igorsyrbu/openboard
-cd openboard
-linux/install.sh
+claude mcp add --transport http openboard https://mcp.example.com/mcp \
+  --header "Authorization: Bearer obt_..."
 ```
 
-That installs `~/.local/bin/openboard`, a desktop entry, and the icon. The Inter font and the app icons
-are inside the binary, so it looks the same on any desktop. `openboard` alone opens the
-app; with arguments it is the agent command (`openboard projects`, `openboard mcp`). The data is
-`~/.local/share/OpenBoard/OpenBoard.sqlite`, with a daily JSON backup in `Backups` beside it.
-
-| The whole app | CPU when idle | Memory when idle | Video memory |
-| --- | --- | --- | --- |
-| 2.2 MB | 0.1% | 69 MB (31 MB of its own) | 0 |
-
-Measured on Ubuntu with an RTX 5060 and the sample data, 20 seconds after launch with a board open.
-It draws on the CPU by default: the GPU renderer cost 206 MB, 46 MB of video memory, and five times
-the idle CPU for the same flat window. `GSK_RENDERER=gl openboard` switches it back.
-
-Shortcuts use Ctrl where the Mac uses ⌘: Ctrl K search and commands, Ctrl N new work item,
-Ctrl Shift N new project, Ctrl 0 Home, Ctrl S sidebar, Ctrl ] and Ctrl [ move the selected item a
-lane, Ctrl Return marks it done, Alt 1 to 9 switch projects, Ctrl , Settings.
-
-Notes are Markdown, formatted as you type; the line with the caret shows its marks. A sideways
-swipe on the sidebar goes to the next project. Right-click a project or a pin to move it. The app
-icon is chosen in Settings.
-
-## Windows
-
-Download `OpenBoard-windows-x64.zip` (or `-arm64`) from
-[Releases](https://github.com/igorsyrbu/openboard/releases), unzip it anywhere, and run
-`OpenBoard.exe`. It needs Windows 10 version 2004 or later (Windows 11 for Mica).
-The archive includes the .NET and Windows App SDK runtimes. The Rust library uses the
-[Microsoft Visual C++ v14 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
-`bin\openboard.exe` is the agent command.
-Settings › General › “Add openboard to PATH” makes it available in every terminal. Data lives in
-`%APPDATA%\OpenBoard\OpenBoard.sqlite`, in the same format as the Mac app's.
+Agents use the same names and rules as the app (`WEB-12`, lane and label names) and archive instead
+of delete. `agent-read` tokens can only read. The guide agents receive is the first half of
+[AGENTS.md](AGENTS.md).
 
 ## Build from source
 
-Requirements: macOS 15 or later, the Xcode Command Line Tools (`xcode-select --install`), and
-Rust (`brew install rustup && rustup default stable`). Xcode itself isn't needed.
+The server (Rust):
 
 ```bash
-git clone https://github.com/igorsyrbu/openboard
-cd openboard
-./build.sh --open
+cd server
+cargo test
+cargo run -- --data /tmp/openboard token create "Me"
+cargo run -- --data /tmp/openboard serve
+docker build -f server/Dockerfile -t openboard-server .   # the image, from the repository root
 ```
 
-This builds the Rust core, generates the Swift bindings, builds the app, installs it to
-`~/Applications/OpenBoard.app`, and links the agent command to `~/.local/bin/openboard`.
-`./build.sh --dmg` also writes `dist/OpenBoard-<version>.dmg`; `./build.sh --clean` removes all
-build output.
-
-On Windows, install Rust, the .NET 8 SDK, and Visual Studio 2022 Build Tools with the
-Desktop development with C++ workload and the Windows SDK. Run these commands from a
-Developer PowerShell at the repository root.
+The Windows app (C#, WinUI 3), from a Developer PowerShell at the repository root with Rust, the
+.NET 8 SDK, and Visual Studio 2022 Build Tools (Desktop development with C++, Windows SDK):
 
 ```powershell
 Push-Location core
@@ -143,38 +129,34 @@ cargo build --release --locked --lib --bin openboard
 Pop-Location
 dotnet publish windows/src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 `
   -o dist/OpenBoard-windows-x64
-& .\dist\OpenBoard-windows-x64\OpenBoard.exe
 ```
 
-To connect an MCP client on Windows, use the full path to `bin\openboard.exe` as the
-command and `mcp` as its only argument. It uses the same local database as the app.
-
-## Agents
-
-```bash
-openboard help                                  # the guide, for people and agents
-openboard add WEB "Fix the footer links" --label Bug
-claude mcp add openboard -- openboard mcp       # or any MCP client
-```
-
-Agents use the same names and rules as the app, and archive instead of delete. The full guide is
-[AGENTS.md](AGENTS.md).
+The C# tests run anywhere with .NET 8 and start a real server, so build `server/` first:
+`dotnet test windows/tests/OpenBoard.Core.Tests`.
 
 ## How it's built
 
 ```text
-SwiftUI app (Sources/OpenBoard)    GTK 4 app (linux/, Rust)    WinUI 3 app (windows/, C#)
-   |  Swift bindings (UniFFI)         |  direct crate dep         |  JSON C ABI (core/src/ffi.rs)
-Rust core (core/): models, rules, SQLite, export and import, the agent command
+Windows app (windows/, C#, WinUI 3) ── HTTP ──▶ OpenBoard server (server/, Rust, axum)
+                                                   │
+                                     Rust core (core/): models, rules, SQLite,
+                                     export and import, the agent tools and MCP
 ```
 
-Data lives in `~/Library/Application Support/OpenBoard/OpenBoard.sqlite`. The website is in
-[site/](site/README.md). The second half of [AGENTS.md](AGENTS.md) is the map of the code and its
-rules, for people and agents changing it.
+- `core/` holds every rule; the server serves it over HTTP and MCP.
+- `server/` is the server, its Dockerfile, and its docs; `templates/` the Unraid template.
+- `windows/` is the Windows app and its tests.
+- The design and what's still planned: [core/SERVER.md](core/SERVER.md). The map of the code and its
+  rules, for people and agents changing it: the second half of [AGENTS.md](AGENTS.md).
 
-## Contributing
+The repository also still holds the original Mac app (`Sources/`, SwiftUI) and Linux app (`linux/`,
+GTK 4). They keep their data in a local file and don't connect to the server yet.
 
-Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+## Origins
+
+OpenBoard began as a fork of [igorsyrbu/openboard](https://github.com/igorsyrbu/openboard), a
+native Mac project manager with local data. This version has since become a server-based system,
+with a Windows client and agents on the same data.
 
 ## License
 
