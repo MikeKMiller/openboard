@@ -61,7 +61,7 @@ private struct TabActions: View {
             Button("Edit Project…") { model.projectBeingEdited = project }
                 .glassButton()
         case .workItems:
-            HStack(spacing: 10) {
+            FlowLayout(spacing: 10) {
                 Menu {
                     Picker("Layout", selection: $layout) {
                         ForEach(WorkLayout.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
@@ -72,7 +72,7 @@ private struct TabActions: View {
                 }
                 .glassMenu()
                 .help("Layout")
-                FilterMenu(model: model)
+                FilterControls(model: model)
                 DisplayMenu()
                 Button("Add work item") { model.beginNewTask() }
                     .glassButton(prominent: true)
@@ -129,44 +129,80 @@ private struct ActiveScopeChips: View {
     }
 }
 
-struct FilterMenu: View {
+private struct FilterControls: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        Menu {
-            Section("Type") {
+        HStack(spacing: 0) {
+            filter("Type", symbol: "square.grid.2x2", isActive: !model.kindFilter.isEmpty, clear: {
+                model.kindFilter = []
+            }) {
                 ForEach(TaskKind.all, id: \.self) { kind in
                     Toggle(kind.title, isOn: membership(\.kindFilter, kind))
                 }
             }
-            Section("Priority") {
+            separator
+            filter("Priority", symbol: "cellularbars", isActive: !model.priorityFilter.isEmpty, clear: {
+                model.priorityFilter = []
+            }) {
                 ForEach(Priority.all, id: \.self) { priority in
                     Toggle(priority.title, isOn: membership(\.priorityFilter, priority))
                 }
             }
-            if !model.labels.isEmpty {
-                Section("Labels") {
-                    ForEach(model.labels, id: \.id) { label in
-                        Toggle(label.name, isOn: membership(\.labelFilter, label.id))
-                    }
+            separator
+            filter("Labels", symbol: "tag", isActive: !model.labelFilter.isEmpty, clear: {
+                model.labelFilter = []
+            }) {
+                ForEach(model.labels, id: \.id) { label in
+                    Toggle(label.name, isOn: membership(\.labelFilter, label.id))
                 }
             }
-            if !model.modules.isEmpty {
+            .disabled(model.labels.isEmpty)
+            separator
+            filter("Module", symbol: "shippingbox", isActive: model.moduleFilter != nil, clear: {
+                model.moduleFilter = nil
+            }) {
                 Picker("Module", selection: $model.moduleFilter) {
                     Text("Any").tag(String?.none)
                     ForEach(model.modules, id: \.id) { Text($0.name).tag(Optional($0.id)) }
                 }
+                .pickerStyle(.inline)
             }
-            Divider()
-            Button("Clear Filters") { model.clearFilters() }
-                .disabled(!model.hasActiveFilters)
-        } label: {
-            Image(systemName: model.hasActiveFilters
-                ? "line.3.horizontal.decrease.circle.fill"
-                : "line.3.horizontal.decrease")
+            .disabled(model.modules.isEmpty)
         }
-        .glassMenu(circle: true)
-        .help("Filters")
+        .padding(.horizontal, 3)
+        .liquidGlass(in: Capsule(), interactive: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Filters")
+    }
+
+    private var separator: some View {
+        Divider().frame(height: 14)
+    }
+
+    private func filter<Options: View>(
+        _ title: String, symbol: String, isActive: Bool, clear: @escaping () -> Void,
+        @ViewBuilder options: () -> Options
+    ) -> some View {
+        Menu {
+            options()
+            Divider()
+            Button("Clear filter", action: clear)
+                .disabled(!isActive)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isActive ? Color.accentColor : Color.primary)
+                .frame(width: 30, height: 24)
+                .background(isActive ? Color.accentColor.opacity(0.15) : Color.clear, in: Capsule())
+                .frame(height: 28)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .accessibilityLabel("\(title) filter")
+        .help("Filter by \(title.lowercased())")
     }
 
     private func membership<Value: Hashable>(_ keyPath: ReferenceWritableKeyPath<AppModel, Set<Value>>, _ value: Value) -> Binding<Bool> {

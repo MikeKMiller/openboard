@@ -220,17 +220,16 @@ struct FlowLayout: Layout {
         var y = bounds.minY
         for row in rows(for: subviews, width: bounds.width) {
             var x = bounds.minX
-            for index in row.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
-                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-                x += size.width + spacing
+            for item in row.items {
+                subviews[item.index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(item.size))
+                x += item.size.width + spacing
             }
             y += row.height + spacing
         }
     }
 
     private struct Row {
-        var indices: [Int] = []
+        var items: [(index: Int, size: CGSize)] = []
         var width: CGFloat = 0
         var height: CGFloat = 0
     }
@@ -238,15 +237,18 @@ struct FlowLayout: Layout {
     private func rows(for subviews: Subviews, width: CGFloat) -> [Row] {
         var rows = [Row()]
         for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
-            let needed = rows[rows.count - 1].indices.isEmpty ? size.width : rows[rows.count - 1].width + spacing + size.width
-            if needed > width && !rows[rows.count - 1].indices.isEmpty {
+            let ideal = subviews[index].sizeThatFits(.unspecified)
+            let size = ideal.width > width
+                ? subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil))
+                : ideal
+            let needed = rows[rows.count - 1].width + spacing + size.width
+            if needed > width && !rows[rows.count - 1].items.isEmpty {
                 rows.append(Row())
             }
             var row = rows[rows.count - 1]
-            row.width = row.indices.isEmpty ? size.width : row.width + spacing + size.width
+            row.width = row.items.isEmpty ? size.width : row.width + spacing + size.width
             row.height = max(row.height, size.height)
-            row.indices.append(index)
+            row.items.append((index, size))
             rows[rows.count - 1] = row
         }
         return rows

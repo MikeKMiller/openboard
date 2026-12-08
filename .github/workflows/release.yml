@@ -8,6 +8,7 @@
 # site's download links point at through releases/latest, so they never change.
 # The Linux app goes beside it the same way: OpenBoard-0.2.0-linux-x86_64.tar.gz and
 # OpenBoard-linux-x86_64.tar.gz. Unpack it and run ./install.sh; the font and icons are inside.
+# The Windows zips (x64 and arm64) attach the same way after the DMG job creates the release.
 name: Release
 
 on:
@@ -74,6 +75,69 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz
+
+  windows:
+    needs: dmg
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Rust tests
+        working-directory: core
+        run: cargo test --locked
+      - name: Build the core (x64)
+        working-directory: core
+        run: cargo build --release --locked --lib --bin openboard
+      - name: Build the core (ARM64)
+        working-directory: core
+        run: |
+          rustup target add aarch64-pc-windows-msvc
+          cargo build --release --locked --lib --bin openboard --target aarch64-pc-windows-msvc
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Test the C# core against the Rust DLL
+        run: dotnet test windows/tests/OpenBoard.Core.Tests -c Release --logger "console;verbosity=normal"
+      - name: Publish the app (x64 and ARM64)
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          dotnet publish windows/src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 `
+            -p:Version=$version -p:CoreLibraryDir="$PWD/core/target/release/" -o "$PWD/dist/OpenBoard-windows-x64"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          dotnet publish windows/src/OpenBoard.App -c Release -r win-arm64 -p:Platform=ARM64 `
+            -p:Version=$version -p:CoreLibraryDir="$PWD/core/target/aarch64-pc-windows-msvc/release/" -o "$PWD/dist/OpenBoard-windows-arm64"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Check the published files
+        shell: pwsh
+        run: |
+          foreach ($arch in 'x64', 'arm64') {
+            foreach ($file in 'OpenBoard.exe', 'bin/openboard.exe', 'openboard_core.dll', 'Microsoft.UI.Xaml.dll', 'resources.pri') {
+              $path = "dist/OpenBoard-windows-$arch/$file"
+              if (-not (Test-Path $path)) { Write-Host "missing $path"; exit 1 }
+            }
+          }
+          $guide = & dist/OpenBoard-windows-x64/bin/openboard.exe help 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $guide -notmatch 'Working with OpenBoard tasks') { Write-Host $guide; exit 1 }
+      - name: Pack
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          Compress-Archive -Path dist/OpenBoard-windows-x64/* -DestinationPath "artifacts/OpenBoard-$version-windows-x64.zip"
+          Copy-Item "artifacts/OpenBoard-$version-windows-x64.zip" artifacts/OpenBoard-windows-x64.zip
+          Compress-Archive -Path dist/OpenBoard-windows-arm64/* -DestinationPath "artifacts/OpenBoard-$version-windows-arm64.zip"
+          Copy-Item "artifacts/OpenBoard-$version-windows-arm64.zip" artifacts/OpenBoard-windows-arm64.zip
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: gh release upload "$env:GITHUB_REF_NAME" artifacts/*.zip --clobber
 
   site:
     needs: dmg

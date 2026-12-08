@@ -145,7 +145,7 @@ struct TaskDetailView: View {
                                 Text(draft.priority.title)
                             }
                         }
-                        PropertyRow("Labels", symbol: "tag") { labelEditor }
+                        PropertyRow("Labels", symbol: "tag", wraps: true) { labelEditor }
                         PropertyRow("Due date", symbol: "calendar") {
                             GlassDatePicker(day: $draft.dueDate)
                         }
@@ -296,8 +296,10 @@ struct TaskDetailView: View {
             }
             .glassMenu(circle: true)
             .controlSize(.small)
+            .fixedSize()
             .help("Add or remove labels")
         }
+        .padding(.vertical, 6)
     }
 
     private var laneSelection: Binding<String> {
@@ -481,12 +483,17 @@ private struct PropertyRow<Control: View>: View {
     let title: String
     let symbol: String
     var isLast = false
+    var wraps = false
     @ViewBuilder let control: () -> Control
 
-    init(_ title: String, symbol: String, isLast: Bool = false, @ViewBuilder control: @escaping () -> Control) {
+    init(
+        _ title: String, symbol: String, isLast: Bool = false, wraps: Bool = false,
+        @ViewBuilder control: @escaping () -> Control
+    ) {
         self.title = title
         self.symbol = symbol
         self.isLast = isLast
+        self.wraps = wraps
         self.control = control
     }
 
@@ -496,11 +503,12 @@ private struct PropertyRow<Control: View>: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 18)
             Text(title)
+                .fixedSize(horizontal: wraps, vertical: false)
             Spacer(minLength: 8)
             control()
                 .labelsHidden()
                 .pickerStyle(.menu)
-                .fixedSize()
+                .fixedSize(horizontal: !wraps, vertical: true)
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 38)
