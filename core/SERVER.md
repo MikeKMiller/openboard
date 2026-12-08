@@ -4,7 +4,9 @@ Status: proposal, not built. Nothing here exists in the code yet.
 
 OpenBoard keeps everything in one SQLite file on one machine. This plan moves that file to a small
 **OpenBoard server**. The Windows apps, and later an Android app, become clients of its API. The
-server is reachable only inside a Pangolin network, except for one door for MCP agents.
+server runs on an Unraid server and is reachable only inside a Pangolin network, except for one door
+for MCP agents. Work items can be assigned to people and agents, who don't sign in but show on every
+card.
 
 ## Goals and limits
 
@@ -21,7 +23,7 @@ server is reachable only inside a Pangolin network, except for one door for MCP 
 ## The shape
 
 ```
- Windows PC 1 ─┐                               ┌──────────── server host ─────────────┐
+ Windows PC 1 ─┐                               ┌──────────── Unraid server ───────────┐
  Windows PC 2 ─┼─ Pangolin client (private) ──▶│ Newt ─▶ openboard-server :8410  /api  │
  Android      ─┘                               │                          ▲            │
                                                │          OpenBoard.sqlite (only copy) │
@@ -33,8 +35,8 @@ server is reachable only inside a Pangolin network, except for one door for MCP 
   - **:8410, the app API.** Reachable only as a Pangolin **private** resource.
   - **:8411, MCP only.** Published as a Pangolin **public** resource. This port serves `/mcp` and
     nothing else, so even a Pangolin misconfiguration can't expose the app API through it.
-- Both listeners bind to the address Newt reaches (`127.0.0.1` when Newt runs on the same host),
-  never to a public interface.
+- Both listeners are reachable only by Newt. On Unraid they run in a container on a private Docker
+  network shared with the Newt container, with no ports published on the Unraid host (section 6).
 
 ## 1. Server
 
@@ -45,16 +47,15 @@ A new crate `server/` (`openboard-server`), next to `linux/`, on the core by pat
   person.
 - **Data:** one SQLite file (`--store`, default `/var/lib/openboard/OpenBoard.sqlite`), the same
   format and migrations as today.
-- **Packaging:** a single static binary plus a Docker image. It runs on the server host next to
-  Newt, or as a container beside the Newt container.
-- **Admin commands** (on the server host):
+- **Packaging:** a Docker image (a single static binary on a small base image), run on Unraid as a
+  container beside the Newt container (section 6).
+- **Admin commands** (in the container's console, from Unraid's Docker tab):
   - `openboard-server serve`
-  - `openboard-server token create "Desk PC" [--scope app|agent|agent-read]`
+  - `openboard-server token create "Desk PC" [--scope app|agent|agent-read] [--as <assignee>]`
   - `openboard-server token list`
   - `openboard-server token revoke <name>`
   - `openboard-server backup`
-- The existing `openboard` command also works on the server host against the same file, for
-  maintenance.
+- The image also carries the `openboard` command, for maintenance on the same file.
 
 ### App API (:8410, private)
 
@@ -125,15 +126,15 @@ returns the reply, which is what `openboard mcp` uses on stdio today. The server
 
 ### Pangolin setup
 
-- **Site:** Newt on the server host, connected to your Pangolin.
+- **Site:** the Newt container on Unraid, connected to your Pangolin.
 - **Private resource, the app API:**
-  - Target `127.0.0.1:8410`.
+  - Target `openboard:8410` (the container's name on the shared Docker network).
   - Grant access to your user or a role, and run the Pangolin client on each Windows PC (and later
     the phone).
   - The apps then use the private address, for example `http://openboard.internal:8410`. WireGuard
     encrypts the traffic, so plain HTTP inside the tunnel is fine. HTTPS can be added if you prefer.
 - **Public resource, MCP:**
-  - `https://mcp.<domain>` to `127.0.0.1:8411`. Pangolin handles the certificate.
+  - `https://mcp.<domain>` to `openboard:8411`. Pangolin handles the certificate.
   - Rules, in priority order:
     1. Path `/mcp`: **allow without Pangolin sign-in**. Agents can't do Pangolin's browser login,
        and the server checks their token instead.
@@ -185,33 +186,113 @@ Today every store call goes through one function, `ProjectStore.Call<T>` in
   they run in-process, so tool behavior is defined once.
 - `AGENTS.md` gets the server options and the HTTP MCP setup.
 
-## 5. Running the server
+## 5. Assignees: people and agents
 
-- **Host:** any always-on machine that is a Pangolin site. A home server, NAS, or small VPS all
-  work. It needs very little: about 10 MB of memory idle, and a few hundred MB of disk at most.
-- **Service:** a systemd unit or Docker `restart: unless-stopped`. Logs go to stdout.
+Work items can be assigned to a person or an agent. Assignees are names, not accounts: they never
+sign in, and nothing about them needs a password or an email. This reverses the "no members" rule
+in `AGENTS.md`, which gets updated.
+
+### Data (core, so it works in local mode too)
+
+- **New table `assignee`**, a migration appended to `MIGRATIONS`:
+  - `id`, `name` (unique, case-insensitive)
+  - `kind`: `person` or `agent`
+  - `color`
+  - `icon`: optional emoji. Without one, a person shows initials and an agent shows a small robot
+    symbol.
+  - `archived`, `sort_order`
+- Assignees are shared by **all projects**, so "Dana" or "Claude" is one entry everywhere.
+- **New column `task.assignee_id`,** nullable, `ON DELETE SET NULL`. **One assignee per work item.**
+  One owner keeps "who is doing this" unambiguous on a card. Several people on one item can be
+  added later as a join table if needed.
+- **History:** changing the assignee is recorded like any other field ("Assignee: none → Claude").
+  Together with the `source` column (section 1), History tells apart "assigned to Claude" from
+  "changed by Claude".
+- **Export:** the format gets assignees and `assignee_id`. `VERSION` goes from 8 to 9, and older
+  files still import. `samples/sample-data.json` gets a couple of assignees.
+- **Search:** ⌘K / Ctrl K matches assignee names, so typing "Dana" finds Dana's items.
+
+### Agents as assignees
+
+- An agent token can be **tied to an assignee** (`token create "Claude" --scope agent --as
+  Claude`). Then:
+  - The agent's changes show in History as made by Claude.
+  - The agent can ask for its own work: `list_tasks` takes `assignee: "me"`.
+  - Each card can show **whether the agent is working right now**: a green dot on the agent's
+    avatar when its token was used in the last 5 minutes and the item is In Progress.
+- **MCP and command fields:**
+  - `create_task` and `update_task` take `assignee` (a name, `"me"`, or empty to clear).
+  - `list_tasks` and `search_tasks` take an `assignee` filter.
+  - A new tool, `list_assignees`.
+  - On the command line: `--assignee "Dana"`, `--no-assignee`, `openboard tasks WEB --assignee
+    me`.
+- **Agents can't create assignees,** as with labels and modules. An unknown name is refused, and the
+  reply lists the real ones. That way a typo can't create a new "person".
+- **People never get a token** unless you choose to tie one to them later, the same way as agents.
+
+### Seeing who is doing what (Windows app)
+
+- **Cards:** a small round avatar (color, plus initials, emoji, or the robot symbol) in the card's
+  bottom row, next to the priority and due date.
+  - An agent's avatar gets a thin accent ring, so agents and people are told apart at a glance.
+  - An item In Progress shows its avatar larger, so "who is working on what now" is visible from
+    across the board.
+- **Task panel:** an **Assignee** property chip with a menu: people, then agents, then "Unassigned",
+  then "Manage People and Agents…".
+- **Filters menu:** filter by assignee, including "Unassigned".
+- **Display menu:** a **Group by Assignee** option for List view, and swimlanes by assignee on the
+  Kanban board.
+- **Sidebar:** a **People** section, folding like Modules and Labels, listing each assignee with
+  their count of open items. A click filters the board to them.
+- **Settings › People:**
+  - Add, rename, color, icon, kind, archive, and reorder.
+  - Archived assignees keep their old items but leave the menus.
+- **Shortcut:** Ctrl+Shift+A opens the assignee menu for the selected item (`Commands.cs`). The Mac
+  app later uses ⇧⌘A.
+
+## 6. Running the server on Unraid
+
+- **Containers,** both on one user-defined Docker network (for example `openboard-net`), set up
+  from Unraid's Docker tab with a template, or with the Compose Manager plugin:
+  - **`openboard`:** the `openboard-server` image.
+    - `/mnt/user/appdata/openboard` mounted at `/data`, with the store at
+      `/data/OpenBoard.sqlite`.
+    - **No ports published,** so nothing on your LAN or the internet reaches it except through Newt.
+    - `restart: unless-stopped`; logs show in Unraid's container log view.
+  - **`newt`:** Pangolin's Newt container, on the same network, connected to your Pangolin. Its
+    resources target `openboard:8410` and `openboard:8411`.
+- **The image:**
+  - The repo's CI builds it for `linux/amd64` and pushes it to the GitHub Container Registry as a
+    private package, since the repo is private.
+  - Unraid pulls it after a one-time `docker login ghcr.io`, using a token with package read access.
+  - Or build it on Unraid from the repo's `server/Dockerfile`.
+- **Resources:** about 10 MB of memory idle and a few hundred MB of disk at most. Keep `appdata` on
+  the cache pool (SSD), as Unraid does by default. SQLite on the array works, but is slower.
 - **Backups:**
-  - Nightly `openboard-server backup` writes a consistent copy (`VACUUM INTO`) plus a JSON export.
-  - It keeps 30 days.
-  - For a copy off the machine, point `rclone` at your Google Drive.
-  - Restoring is stopping the service and putting the copy back.
-- **Updates:** the server checks its schema migrations at start, as the app does now.
+  - Nightly, the container writes a consistent copy (`VACUUM INTO`) and a JSON export to
+    `/data/backups`, keeping 30 days.
+  - Unraid's Appdata Backup plugin then picks the folder up with the rest of `appdata`.
+  - For a copy off the server, the rclone plugin can push `/data/backups` to your Google Drive.
+  - Restoring is stopping the container and putting a copy back as `OpenBoard.sqlite`.
+- **Updates:** pull the new image and restart. The server runs its schema migrations at start, as
+  the app does now.
   - Clients send their API version, and the server refuses one it doesn't support, with a clear
     message ("Update OpenBoard on this PC").
   - The API path carries a major version (`/api/v1`).
-- **Monitoring:** `/health` for an uptime check. Pangolin's dashboard shows whether the site is
-  connected.
+- **Monitoring:** `/health` for an uptime check, for example from Uptime Kuma if you run it.
+  Pangolin's dashboard shows whether the Newt site is connected.
 
-## 6. Android later
+## 7. Android later
 
 - **The app:** Kotlin and Compose, using the same `/api/v1` calls, events, and token scopes, over
   the Pangolin client on Android.
 - **No Rust on the phone,** since the server runs the core.
 - **API description:** the API's JSON shapes come from the core's `serde` models. An OpenAPI file
   generated from them keeps the Kotlin client in step.
-- **Mostly UI work:** the server needs nothing new for Android.
+- **Mostly UI work:** the server needs nothing new for Android. Assignee avatars and filters come
+  with the same API.
 
-## 7. Plan and estimates
+## 8. Plan and estimates
 
 | Phase | Work | Estimate |
 |---|---|---|
@@ -219,11 +300,13 @@ Today every store call goes through one function, `ProjectStore.Call<T>` in
 | 2. MCP | Streamable HTTP on its own port, agent scopes, rate and size limits, Pangolin public resource and rules | 0.5 week |
 | 3. Windows app | `IStore`, `RemoteStore`, async calls and changes shown before the server answers, events, offline bar, Settings › Data, copy data to server | 1.5 to 2 weeks |
 | 4. Command | `--server` for every command and stdio MCP, `AGENTS.md` | 0.5 week |
-| 5. Running it | Docker image, systemd unit, backups, docs for Pangolin setup, tests against a real server | 0.5 week |
-| **Two Windows PCs plus agents** | | **about 4 to 5 weeks** |
+| 5. Assignees | Migration, export v9, store methods, agent and command fields, `"me"` for tied tokens, "working now" dot | 0.5 week |
+| 6. Assignees in the Windows app | Card avatars, Assignee chip, filters, grouping and swimlanes, sidebar People, Settings › People | 1 week |
+| 7. Running it | Dockerfile, CI image to the GitHub registry, Unraid template, backups, Pangolin setup docs, tests against a real server | 0.5 week |
+| **Two Windows PCs, agents, and assignees** | | **about 5.5 to 6.5 weeks** |
 | Later: OAuth for MCP | For clients that can't send a token header, such as claude.ai connectors | about 1 week |
 | Later: Android | Compose app on the API | 4 to 8 weeks, mostly UI |
-| Later: Mac and Linux apps | The same remote store in Swift and GTK | about 1 week each |
+| Later: Mac and Linux apps | The same remote store and assignee UI in Swift and GTK | about 1.5 weeks each |
 
 ## Why not sync between devices
 
@@ -235,9 +318,13 @@ place, and Android is only a UI.
 
 ## Decisions to confirm
 
-1. **Host:** which machine runs `openboard-server` (and Newt).
+1. **Host:** Unraid, with the `openboard` and Newt containers on a private Docker network and no
+   published ports.
 2. **Tokens:** one per device and one per agent, checked even inside Pangolin.
 3. **MCP:** public only at `/mcp` on its own port, with no delete tool; OAuth for claude.ai
    connectors left for later.
 4. **Offline:** the apps show the last loaded page read-only when the server can't be reached.
 5. **Local mode stays** in the apps as an option.
+6. **Assignees:** names only, shared by all projects, one per work item. Agents can be tied to
+   their token, which shows who made each change and when an agent is working right now.
+7. **"No members" rule:** dropped from `AGENTS.md` in favor of sign-in-free assignees.
