@@ -1,6 +1,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod agent;
+pub mod api;
 pub mod cli;
 mod db;
 mod error;
@@ -17,7 +18,7 @@ pub use model::{
     TaskStatus, ThemeMode,
 };
 pub use search::SearchResults;
-pub use store::ProjectStore;
+pub use store::{ProjectStore, with_history_source};
 pub use transfer::{ImportMode, ImportSummary};
 
 /// The `openboard` command, for the app's executable when it starts under that name.

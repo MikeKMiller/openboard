@@ -521,8 +521,17 @@ fn delete_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
 
 // MARK: MCP
 
+/// The tools that only read, for agents that may look but not change anything.
+pub const READ_ONLY_TOOLS: &[&str] = &["list_projects", "list_tasks", "get_task", "search_tasks"];
+
 /// Answers one MCP (JSON-RPC 2.0) message. Notifications get no answer.
 pub fn handle_mcp(store: &Arc<ProjectStore>, message: &Value) -> Option<Value> {
+    handle_mcp_with(store, message, false)
+}
+
+/// [`handle_mcp`], offering only [`READ_ONLY_TOOLS`] when `read_only` is set.
+pub fn handle_mcp_with(store: &Arc<ProjectStore>, message: &Value, read_only: bool) -> Option<Value> {
+    let offered = |name: &str| !read_only || READ_ONLY_TOOLS.contains(&name);
     let id = message.get("id").cloned();
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
     let params = message.get("params").cloned().unwrap_or(Value::Null);
@@ -535,7 +544,7 @@ pub fn handle_mcp(store: &Arc<ProjectStore>, message: &Value) -> Option<Value> {
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({
-            "tools": TOOLS.iter().map(|tool| json!({
+            "tools": TOOLS.iter().filter(|tool| offered(tool.name)).map(|tool| json!({
                 "name": tool.name,
                 "description": tool.description,
                 "inputSchema": (tool.schema)(),
@@ -545,7 +554,7 @@ pub fn handle_mcp(store: &Arc<ProjectStore>, message: &Value) -> Option<Value> {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             // Tool errors are answers the agent can read and fix, not protocol errors.
-            let (text, is_error) = if TOOLS.iter().any(|tool| tool.name == name) {
+            let (text, is_error) = if TOOLS.iter().any(|tool| tool.name == name && offered(name)) {
                 match call(store, name, &args) {
                     Ok(value) => (serde_json::to_string_pretty(&value).unwrap_or_default(), false),
                     Err(error) => (error.to_string(), true),
@@ -964,6 +973,20 @@ mod tests {
         .unwrap();
         assert_eq!(bad["result"]["isError"], true);
         let unknown = handle_mcp(&store, &json!({ "jsonrpc": "2.0", "id": 6, "method": "resources/list" })).unwrap();
+
+        let list =
+            handle_mcp_with(&store, &json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/list" }), true).unwrap();
+        let names: Vec<&str> =
+            list["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
+        assert_eq!(names, READ_ONLY_TOOLS);
+        let refused = handle_mcp_with(
+            &store,
+            &json!({ "jsonrpc": "2.0", "id": 8, "method": "tools/call",
+                     "params": { "name": "create_task", "arguments": { "project": "WEB", "title": "No" } } }),
+            true,
+        )
+        .unwrap();
+        assert_eq!(refused["result"]["isError"], true);
         assert_eq!(unknown["error"]["code"], -32601);
     }
 }

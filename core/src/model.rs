@@ -239,6 +239,10 @@ pub struct TaskChange {
     pub old_value: String,
     #[serde(default)]
     pub new_value: String,
+    /// Who made the change when it came through the OpenBoard server: the name of the token it
+    /// used ("Desk PC", "Claude"). Empty for changes made on this device.
+    #[serde(default)]
+    pub source: String,
 }
 
 /// Everything a project starts with, from the New Project form in the sidebar.
