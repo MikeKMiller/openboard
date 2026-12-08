@@ -10,8 +10,9 @@ by one person keep the same projects and work items, offline first, with no Open
 - **First target:** two Windows machines. **Later:** an Android app, and possibly a web app.
 - One person, a handful of devices. Not multi-user, not live co-editing.
 - Every device works fully offline and catches up when it next sees the others.
-- No server of our own. Changes travel through a folder that something else syncs (OneDrive,
-  Dropbox, Syncthing), or later through a cloud drive's API.
+- No server of our own. Changes travel through **Google Drive**: first as a folder that Google Drive
+  for desktop keeps in sync on each Windows PC, later through the Google Drive API (section 12).
+  Nothing in the format is tied to Google, so another synced folder (Dropbox, Syncthing) also works.
 - Nothing is lost without a trace: when a merge has to pick one value, the other goes into the task's
   History.
 - The rules live in the Rust core, so the Windows, Mac, and Linux apps, the `openboard` command, the
@@ -49,9 +50,23 @@ Rules:
 - Files are written to a temporary name and renamed when complete, so a reader never sees half a file.
   Each change file ends with its record count and a checksum; a file that fails the check is skipped
   and read again on the next pass (the cloud drive may still be downloading it).
-- Unknown files are ignored, so cloud-drive leftovers (`desktop.ini`, `*-DESKTOP-ABC.json`) do no harm.
-- On Windows with OneDrive, the folder should be set to "Always keep on this device" so reads don't
-  wait on downloads. Reads still work without it.
+- Unknown files are ignored, so cloud-drive leftovers (`desktop.ini`, `.tmp.drivedownload`, conflict
+  copies) do no harm.
+
+### Google Drive for desktop on Windows
+
+- The sync folder is a folder in My Drive, for example `My Drive/OpenBoard Sync`, picked in
+  Settings › Sync.
+- Drive for desktop should be in **Mirror files** mode. Then the folder holds real files on the
+  local disk.
+  - **Stream files** mode (the default, a virtual `G:` drive) also works. But it downloads each file
+    when it is first read, and doesn't always report changes to programs watching the folder. In that
+    mode, either mark the folder "Available offline", or rely on the 60-second check (section 11).
+- Drive for desktop uploads and downloads on its own schedule, usually within seconds, sometimes a
+  minute or more. Sync can't be faster than that. With two PCs that are rarely used at the same
+  moment, this is fine.
+- Drive keeps deleted files in its trash for 30 days. Files that pruning removes (section 9) count
+  toward storage until then, but they are small.
 
 ## 2. Change records
 
@@ -287,7 +302,8 @@ Each change file carries the writer's schema version.
   - every 60 s
   - when the window gets focus
   - when something changes in the sync folder (`ReadDirectoryChangesW` on Windows through the `notify`
-    crate)
+    crate). Drive for desktop in Stream mode may not report changes, so the 60 s check is what counts
+    there.
   - on quit
 - **Command:** `openboard sync` runs one pass, and `openboard sync --status` reports. The MCP server
   doesn't sync on its own. Its edits are caught by the triggers and go out on the app's next pass.
@@ -306,25 +322,78 @@ The design is the same on every platform. Only the transport changes:
 - **Android:** the Rust core already uses UniFFI, which makes Kotlin bindings as it does Swift ones.
   Built with `cargo-ndk`, the same core runs on Android, with SQLite bundled. The app would be a
   Kotlin/Compose UI on top.
-  - Android has no OneDrive folder on disk. Either use **Syncthing** (it syncs a plain folder on
-    Windows and Android, with no cloud and no code change), or add a **Microsoft Graph (OneDrive) API**
-    transport. The layout is just files, so `Transport` maps straight onto Graph's list, download, and
-    upload calls.
+  - The Google Drive app on Android doesn't keep a folder in sync on the phone's storage, so Android
+    reaches the files through the **Google Drive API** instead. The layout is just files, so
+    `Transport` maps straight onto the API's list, download, and upload calls (see below).
 - **Web app:** Rust compiles to WebAssembly, so the same core can run inside a browser page.
   - rusqlite can be built for `wasm32-unknown-unknown` with its bundled SQLite. The data would live
     in the browser's private file storage (OPFS).
-  - A browser can't read a local OneDrive folder, so a web client needs the Graph transport as well.
-    Graph calls from a browser use the user's own Microsoft sign-in.
+  - A browser can't read a local folder, so a web client uses the Google Drive API too, with the
+    user's own Google sign-in.
   - Or the core can run on a small server (Rust, for example `axum`) that serves a web UI and
     syncs like any other device. That is a server to host and secure, which this plan otherwise
     avoids.
   - Either way, the web is one more device writing its own change files.
 
+### The Google Drive API, and the catch with Android
+
+The API decides what an app may see by the **scope** it signs in with:
+
+- **`drive.file`:** the app sees only the files *it* created. Google treats this as a low-risk
+  permission: no review is needed, and sign-ins last.
+- **`drive`:** the app sees everything in the user's Drive. Google treats this as a restricted
+  permission. A public app needs Google's verification and a paid security assessment first.
+  - A private app can skip that by staying in "Testing" with you as its only user. But then each
+    sign-in expires after 7 days and has to be redone.
+
+Files written by **Drive for desktop** count as created by Google's own app, not by OpenBoard. So
+an Android app signed in with `drive.file` **cannot see** the files the Windows PCs wrote through
+their folders. Mixing "folder on Windows" with "API on Android" would need the restricted `drive`
+scope.
+
+**Decision:**
+
+1. **Now, two Windows PCs:** the Drive for desktop folder. There is no Google Cloud project, no
+   sign-in code, and nothing to set up beyond picking the folder.
+2. **When Android (or the web) comes:** every device moves to the **Drive API with `drive.file`**,
+   Windows included, all under one OpenBoard Google Cloud project. Files any OpenBoard device creates
+   are then visible to all of them.
+   - Settings › Sync gets **Move sync to Google account**. It signs in, writes a fresh snapshot
+     through the API into a new `OpenBoard Sync` folder, and the other devices join that.
+   - The folder layout, change files, and merge rules don't change, so this is a one-time switch,
+     not a rewrite.
+   - Hiding the files in the app's private `appDataFolder` (scope `drive.appdata`, also
+     low-risk) would stop them being deleted by accident in Drive. But you could no longer see or
+     back them up there. A visible folder is the better default for one person.
+
+What the API transport needs, in the Rust core so that Windows and Android share it:
+
+- **Sign-in:** OAuth with PKCE, through the system browser and a loopback redirect on Windows, or
+  Google Sign-In on Android.
+  - The refresh token is kept in Windows Credential Manager, or the Android Keystore, never in the
+    database.
+- **Requests:** HTTP through `reqwest` with `rustls`. A web build makes the same five calls with
+  the browser's `fetch`.
+- **Paths:** Drive works by file ids, not paths. The transport looks up `devices/<id>` once and
+  caches the folder ids.
+- **Duplicate names:** Drive allows two files with the same name in one folder. `put_new` checks
+  first, and readers treat two files of the same name as one, since a device always writes the same
+  content under a given name.
+- **Limits:** a pass is a few list calls plus one download per new file, far below Drive's request
+  limits.
+
+Doing the API from day one on Windows would skip the later switch, but it adds about 1.5 weeks now
+(Cloud project, sign-in, token storage) for no gain until a phone or browser joins.
+
 ## 13. Privacy
 
-Change files are plain JSON in the user's own cloud storage. An optional later step encrypts each
-file with a key derived from a passphrase (Argon2 plus XChaCha20-Poly1305). This is worth doing
-before any transport that isn't the user's own drive.
+Change files are plain JSON in your own Google Drive, readable by anyone or anything with access to
+that account.
+
+- An optional later step encrypts each file with a key derived from a passphrase (Argon2 plus
+  XChaCha20-Poly1305).
+- Each device asks for the passphrase once and keeps the key in the system keychain.
+- Encrypted files show up in Drive as unreadable data.
 
 ## 14. Testing
 
@@ -341,7 +410,8 @@ before any transport that isn't the user's own drive.
   in `/tmp`.
 - **Windows:** the UI test starts two app instances on separate `APP_STORE`s that share a sync folder
   in `%TEMP%`, makes an edit in one, and checks it through `openboard.exe` on the other.
-- **Soak:** both Windows machines on a real OneDrive folder for a week before calling it done.
+- **Soak:** both Windows machines on a real Google Drive for desktop folder (one in Mirror, one in
+  Stream mode) for a week before calling it done.
 
 ## 15. Plan and estimates
 
@@ -354,13 +424,15 @@ before any transport that isn't the user's own drive.
 | 5. Hardening | Simulation tests, two-machine soak, fixes | 1 week |
 | **Two Windows machines** | | **about 6 weeks** |
 | Later: Mac and Linux | The same calls in Swift and GTK UI | under 1 week |
-| Later: Android | Kotlin bindings, Compose app, Syncthing or Graph transport | 6 to 10 weeks, mostly UI |
-| Later: web | WebAssembly build or small server, Graph transport | 4 to 8 weeks, mostly UI |
+| Later: Drive API | Cloud project, sign-in, token storage, API transport, Move sync to Google account | 1.5 to 2 weeks |
+| Later: Android | Kotlin bindings, Compose app (on the Drive API transport) | 6 to 10 weeks, mostly UI |
+| Later: web | WebAssembly build or small server (on the Drive API) | 4 to 8 weeks, mostly UI |
 
 ## Decisions to confirm
 
-1. **Folder:** a folder synced by OneDrive (or Dropbox, Syncthing) is the first transport, and no
-   OpenBoard server.
+1. **Google Drive:** a My Drive folder kept in sync by Drive for desktop is the first transport, and
+   there is no OpenBoard server. All devices move to the Drive API (`drive.file`) when Android or
+   the web joins.
 2. **Deletes:** a real delete is final; an item created at the same time inside the deleted
    project is dropped and reported.
 3. **Task numbers:** on a collision the later item is renumbered, and its old id keeps resolving.
