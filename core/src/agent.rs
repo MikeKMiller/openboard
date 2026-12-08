@@ -531,6 +531,16 @@ pub fn handle_mcp(store: &Arc<ProjectStore>, message: &Value) -> Option<Value> {
 
 /// [`handle_mcp`], offering only [`READ_ONLY_TOOLS`] when `read_only` is set.
 pub fn handle_mcp_with(store: &Arc<ProjectStore>, message: &Value, read_only: bool) -> Option<Value> {
+    answer_mcp(message, read_only, &|tool, args| call(store, tool, args))
+}
+
+/// Answers one MCP message, running tools with `run`: on a store here ([`call`]), or on an OpenBoard
+/// server (`openboard --server … mcp`), so both offer the same tools in the same way.
+pub fn answer_mcp(
+    message: &Value,
+    read_only: bool,
+    run: &dyn Fn(&str, &Value) -> Result<Value, CoreError>,
+) -> Option<Value> {
     let offered = |name: &str| !read_only || READ_ONLY_TOOLS.contains(&name);
     let id = message.get("id").cloned();
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
@@ -555,7 +565,7 @@ pub fn handle_mcp_with(store: &Arc<ProjectStore>, message: &Value, read_only: bo
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             // Tool errors are answers the agent can read and fix, not protocol errors.
             let (text, is_error) = if TOOLS.iter().any(|tool| tool.name == name && offered(name)) {
-                match call(store, name, &args) {
+                match run(name, &args) {
                     Ok(value) => (serde_json::to_string_pretty(&value).unwrap_or_default(), false),
                     Err(error) => (error.to_string(), true),
                 }

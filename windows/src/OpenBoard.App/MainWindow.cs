@@ -583,6 +583,9 @@ public sealed class MainWindow : Window
         "Agents work on the same projects through your OpenBoard server's MCP endpoint. Make an agent token on the server " +
         "(openboard-server token create \"Claude\" --scope agent), then:\n\n" +
         "claude mcp add --transport http openboard https://mcp.example.com/mcp --header \"Authorization: Bearer <token>\"\n\n" +
+        "Agents on this PC can use the openboard command that comes with the app (bin\\openboard.exe) on the same server: " +
+        "set OPENBOARD_SERVER to the server's address and OPENBOARD_TOKEN to the agent's token, then add it as an MCP server " +
+        "with the command openboard.exe and the argument mcp.\n\n" +
         "Agents can't delete; they archive. Every change shows here within a second, and each edit is kept in the work item's History, with the agent's name.");
 
     public Task<bool> Confirm(string title, string message, string confirm, bool destructive = true) =>

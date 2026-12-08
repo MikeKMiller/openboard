@@ -26,6 +26,12 @@ serde_json = "1"
 thiserror = "2"
 uniffi = { version = "0.32", features = ["cli"] }
 uuid = { version = "1", features = ["v4"] }
+# For `openboard --server`: only with the `remote` feature (Windows and server builds), so the Mac app
+# carries no HTTP client.
+ureq = { version = "2", optional = true }
+
+[features]
+remote = ["dep:ureq"]
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 rusqlite = { version = "0.43", features = ["bundled"] }

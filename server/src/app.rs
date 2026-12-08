@@ -499,6 +499,54 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "each token has its own count");
     }
 
+    /// The `openboard` command pointed at a running server (`--server`): its tools and its MCP mode run
+    /// there, named by the token, with the token's scope.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_command_runs_its_tools_on_the_server() {
+        let setup = setup();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        tokio::spawn(axum::serve(listener, api_router(setup.state.clone())).into_future());
+        let (agent, reader, store) = (setup.agent.clone(), setup.reader.clone(), setup.state.store.clone());
+        store.create_project("Website".into()).unwrap();
+
+        tokio::task::spawn_blocking(move || {
+            use openboard_core::remote::Server;
+            let claude = Server::new(&address, &agent).unwrap();
+            assert_eq!(claude.info().unwrap().scope, "agent");
+            let created =
+                claude.call("create_task", &json!({ "project": "WEB", "title": "From the command" })).unwrap();
+            assert_eq!(created["id"], "WEB-1");
+            let refused = claude.call("delete_task", &json!({ "id": "WEB-1" })).unwrap_err();
+            assert!(refused.to_string().contains("can't use delete_task"), "{refused}");
+            let unknown = claude.call("update_task", &json!({ "id": "WEB-99", "title": "x" })).unwrap_err();
+            assert!(unknown.to_string().contains("WEB-99"), "{unknown}");
+
+            let task = store.tasks(store.projects(false).unwrap()[0].id.clone()).unwrap()[0].clone();
+            assert_eq!(store.task_history(task.id).unwrap()[0].source, "Claude");
+
+            // MCP through the command: tools/list follows the token's scope.
+            let viewer = Server::new(&format!("http://{address}/"), &reader).unwrap();
+            let list = openboard_core::agent::answer_mcp(
+                &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+                viewer.info().unwrap().scope == "agent-read",
+                &|tool, args| viewer.call(tool, args),
+            )
+            .unwrap();
+            assert_eq!(list["result"]["tools"].as_array().unwrap().len(), agent::READ_ONLY_TOOLS.len());
+            let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                               "params": { "name": "get_task", "arguments": { "id": "WEB-1" } } });
+            let answer = openboard_core::agent::answer_mcp(&call, true, &|tool, args| viewer.call(tool, args)).unwrap();
+            assert_eq!(answer["result"]["isError"], false);
+
+            assert!(Server::new(&address, "obt_wrong").unwrap().info().is_err());
+            assert!(Server::new("", &agent).is_err());
+            assert!(Server::new(&address, " ").is_err());
+        })
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn writes_from_another_program_are_noticed() {
         let setup = setup();

@@ -8,6 +8,8 @@ mod error;
 pub mod ffi;
 mod model;
 pub mod previous;
+#[cfg(feature = "remote")]
+pub mod remote;
 mod search;
 mod store;
 mod transfer;

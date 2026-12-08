@@ -1,8 +1,9 @@
 # Working with OpenBoard tasks
 
-OpenBoard is a local project manager. You can read and change its work items with the `openboard`
-command, or with its MCP server (`openboard mcp`). Both use the same rules as the app, every change
-shows in the app within a second, and each edit is kept in the task's History.
+OpenBoard is a project manager. You can read and change its work items with the `openboard`
+command, or with its MCP server (`openboard mcp`, or the MCP endpoint of an OpenBoard server). All of
+them use the same rules as the app, every change shows in the app within a second, and each edit is
+kept in the task's History.
 
 ## Names
 
@@ -39,6 +40,10 @@ openboard delete WEB-12 --yes                       delete for good (no undo); p
 openboard mcp                                       run as an MCP server on stdin and stdout
 ```
 
+Any command runs on an OpenBoard server instead of a local file with `--server <address> --token
+<token>`, or with `OPENBOARD_SERVER` and `OPENBOARD_TOKEN` set. The server names the token in each
+History entry; an agent token can't delete, and an `agent-read` token can only read.
+
 Notes are Markdown (headings, lists, `- [ ]` checklists, quotes, code, bold, italic, links); the app shows them formatted.
 
 `--label` repeats; on `edit` it replaces all labels, while `--add-label` and `--remove-label`
@@ -52,6 +57,10 @@ Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `
 `add_labels`, `include_done`, `archived`). There is no delete tool: archive instead, which the user
 can undo in the app.
 
+With an OpenBoard server, connect to its MCP endpoint with an agent token:
+`claude mcp add --transport http openboard https://<mcp address>/mcp --header "Authorization: Bearer <token>"`,
+or run `openboard mcp` with `OPENBOARD_SERVER` and `OPENBOARD_TOKEN` set.
+
 ## Good habits
 
 - Read before you write: `show` the task, or `tasks` the lane, so you don't duplicate work.
@@ -63,8 +72,11 @@ can undo in the app.
 ## Where the data is
 
 `~/Library/Application Support/OpenBoard/OpenBoard.sqlite` on a Mac, `~/.local/share/OpenBoard/OpenBoard.sqlite`
-on Linux, and `%APPDATA%\OpenBoard\OpenBoard.sqlite` on Windows. Pass `--store <path>` or set
+on Linux, and `%APPDATA%\OpenBoard\OpenBoard.sqlite` for the Windows command. Pass `--store <path>` or set
 `OPENBOARD_STORE` to use another file, for example a copy in `/tmp` for trying things out.
+
+When the projects are on an OpenBoard server (the Windows app keeps none of its own), use the server:
+set `OPENBOARD_SERVER` to its address and `OPENBOARD_TOKEN` to a token made on it.
 
 <!-- The app's built-in guide (`openboard help`, the MCP server's instructions) ends above this line. -->
 
@@ -77,7 +89,7 @@ Rust core plus a SwiftUI app, local SQLite data, no server, no Xcode project.
 
 - `core/` Rust crate `openboard-core`: models, rules, SQLite (`rusqlite`, bundled), JSON export and import. All logic and validation live here.
   - `src/store.rs` the `ProjectStore` object exported to Swift; task edits record a `TaskChange` each (the task's history). `src/db.rs` schema migrations and queries. `src/transfer.rs` export and import. `src/search.rs` the ⌘K search: every word must match somewhere (title, notes, id, labels, module, cycle, project), ranked, any script.
-  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `archive_task`, `restore_task`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the `openboard` command (`openboard mcp` serves MCP on stdio). The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
+  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `archive_task`, `restore_task`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the `openboard` command (`openboard mcp` serves MCP on stdio). `src/remote.rs` (feature `remote`, `ureq`) is its client for an OpenBoard server (`--server`/`--token`, `OPENBOARD_SERVER`/`OPENBOARD_TOKEN`): tools go to `POST /api/v1/tool/{name}`, and `openboard mcp` answers with `agent::answer_mcp` and runs each tool there. Only the Windows builds turn the feature on (CI passes `--features remote`), so the Mac app carries no HTTP client; the server crate tests the client against a running server. The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
 - `Sources/OpenBoardCore/` and `Sources/OpenBoardCoreFFI/include/` are generated by `build.sh` (UniFFI). Never edit them; they are git-ignored.
 - `Sources/OpenBoard/` the SwiftUI app. `AppModel.swift` holds state and calls the store (projects, labels, modules, and lanes in `AppModel+Projects.swift`; work items, export, and import in `AppModel+Tasks.swift`); views stay thin. The loaded arrays are written only in `AppModel.swift` (`reload`, the `replaceLocally` helpers), and `attempt` wraps every store call so a failure shows as `errorMessage`. `Entry.swift` is `@main`: the app, or the agent command when started as `openboard`.
   - Window (`ContentView.swift`): no title bar and no split view. The sidebar and the page sit side by side on one background (sidebar material plus the project theme); the page is a rounded card inset by the page frame (Settings > Appearance, ⌥⌘F), so sidebar and frame read as one surface. The sidebar resizes by its edge (210 to 320 pt) and hides with ⌘S (`model.isSidebarVisible`); hidden, it takes the traffic lights with it and peeks in from the left edge. The selected work item opens in `TaskPanel` (`TaskDetailView.swift`) on the right, on the same background, with Details and History tabs. Title and notes save after a 2 s pause, on Return, on leaving the field, or with the ✓ that shows while they're unsaved; everything else saves at once. The store folds a title or notes change into the previous one to the same field within a minute (`record_text`), so History shows one entry per edit. Replacing the `.sidebar` command group drops groups placed `before: .sidebar`, so the View menu items all live in one `CommandGroup(replacing: .sidebar)`.
