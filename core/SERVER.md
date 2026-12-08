@@ -5,19 +5,23 @@ Status: in progress.
 - **Built** (in `server/`, set up as `server/README.md` describes):
   - phases 1 and 2: the server, its app API, tokens, History sources, MCP
   - the Docker image and the workflow that publishes it, from phase 7
-- **Phase 3, first part, built:** the Windows app as a client.
-  - Every store call goes to the server.
-  - Page loads are batched.
+- **Phase 3 built:** the Windows app as a client.
+  - Every store call goes to the server, on a background thread, in order.
+  - A refresh loads every project's data in one batch and keeps it, so switching pages needs no
+    round trip.
+  - Everyday edits show at once and are sent after: saving fields, moving cards, labels,
+    archiving, deleting, pins.
+  - A failed edit shows why and puts the server's state back.
   - Changes elsewhere show within a second.
   - A bar says when the server can't be reached.
   - Settings › Data switches between this PC and the server, tests the connection, and copies
     this PC's data up.
 - **Not built yet:**
   - the rest of phase 3:
-    - calls off the UI thread
-    - changes shown before the server answers
     - editing turned off while the server is out of reach
     - a UI test run in server mode
+    - rarer actions still wait for one round trip: creating or renaming projects, lanes, labels,
+      and modules, import, export
   - phase 4: `openboard --server`
   - phases 5 and 6: assignees
   - from phase 7: the Unraid template

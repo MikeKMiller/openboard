@@ -167,14 +167,27 @@ public sealed class SearchPalette
     {
         typing.Stop();
         var query = field.Text.Trim();
-        var items = new List<Item>();
         if (query.Length == 0)
+        {
+            Show(query, null);
+            return;
+        }
+        // On a server the results come back later; ones for text that has changed since are dropped.
+        Model.Search(query, found =>
+        {
+            if (field.Text.Trim() == query) Show(query, found);
+        });
+    }
+
+    private void Show(string query, SearchResults? found)
+    {
+        var items = new List<Item>();
+        if (found is null)
         {
             items.AddRange(Model.Projects.Select(project => new Item("p-" + project.Id, Section.Projects, Project: project)));
         }
         else
         {
-            var found = Model.SearchAll(query);
             items.AddRange(found.Projects.Select(project => new Item("p-" + project.Id, Section.Projects, Project: project)));
             items.AddRange(found.Tasks.Select(task => new Item("t-" + task.Id, Section.Tasks, Task: task)));
             items.AddRange(found.Modules.Select(module => new Item("m-" + module.Id, Section.Modules, Module: module)));

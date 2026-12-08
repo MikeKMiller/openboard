@@ -169,8 +169,127 @@ public class ServerTests
 
         other.CreateProject("Groceries");
         Assert.True(WaitFor(() => model.PollOutsideChanges()), "the other device's change arrives as an event");
+        Assert.True(model.WaitForStore());
         Assert.Contains(model.Projects, project => project.Name == "Groceries");
         Assert.Equal(ConnectionState.Connected, model.ConnectionState);
+    }
+
+    /// <summary>A model on a server with one project, its page open, and two work items in To Do.</summary>
+    private static (TempServer Server, ProjectStore Store, AppModel Model, Lane Todo, Lane Done) BoardOnServer()
+    {
+        var server = new TempServer();
+        var store = server.Connect(listen: false);
+        var project = store.CreateProject("Website");
+        var lanes = store.Lanes(project.Id);
+        var todo = lanes.First(lane => lane.Status == TaskStatus.Todo);
+        store.CreateTask(todo.Id, "Header", false);
+        store.CreateTask(todo.Id, "Footer", false);
+        var model = new AppModel(store, Path.Combine(server.Folder, "unused.sqlite"), AppSettings.InMemory());
+        model.Destination = Destination.Project(project.Id);
+        Assert.True(model.WaitForStore());
+        return (server, store, model, todo, lanes.First(lane => lane.Status == TaskStatus.Done));
+    }
+
+    [SkippableFact]
+    public void EditsShowBeforeTheServerAnswersAndThenReachIt()
+    {
+        var (server, store, model, todo, done) = BoardOnServer();
+        using (server)
+        using (store)
+        {
+            Assert.True(model.IsRemote);
+            var header = model.Tasks.Single(task => task.Title == "Header");
+
+            model.Save(header with { Priority = Priority.High });
+            model.MoveTask(header.Id, done, 0);
+            // The window shows both at once, before the server has answered.
+            Assert.Equal(Priority.High, model.Tasks.Single(task => task.Id == header.Id).Priority);
+            Assert.Equal(header.Id, model.TasksIn(done).Single().Id);
+            Assert.DoesNotContain(model.TasksIn(todo), task => task.Id == header.Id);
+
+            Assert.True(model.WaitForStore());
+            var onServer = store.Tasks(header.ProjectId).Single(task => task.Id == header.Id);
+            Assert.Equal(Priority.High, onServer.Priority);
+            Assert.Equal(done.Id, onServer.LaneId);
+            Assert.Equal(TaskStatus.Done, model.Tasks.Single(task => task.Id == header.Id).Status);
+            Assert.Null(model.ErrorMessage);
+        }
+    }
+
+    [SkippableFact]
+    public void AFailedEditShowsWhyAndPutsTheServersStateBack()
+    {
+        var (server, store, model, _, _) = BoardOnServer();
+        using (server)
+        using (store)
+        {
+            var footer = model.Tasks.Single(task => task.Title == "Footer");
+            using var other = server.Connect(listen: false);
+            other.DeleteTask(footer.Id);
+
+            model.Save(footer with { Title = "Footer links" });
+            Assert.Contains(model.Tasks, task => task.Title == "Footer links");
+            Assert.True(model.WaitForStore());
+            Assert.NotNull(model.ErrorMessage);
+            Assert.DoesNotContain(model.Tasks, task => task.Id == footer.Id);
+        }
+    }
+
+    [SkippableFact]
+    public void ArchivingLeavesTheBoardAtOnce()
+    {
+        var (server, store, model, todo, _) = BoardOnServer();
+        using (server)
+        using (store)
+        {
+            var header = model.TasksIn(todo).First();
+            model.SelectedTaskId = header.Id;
+            model.ArchiveTask(header);
+            Assert.DoesNotContain(model.Tasks, task => task.Id == header.Id);
+            Assert.Null(model.SelectedTaskId);
+            Assert.True(model.WaitForStore());
+            Assert.Single(store.ArchivedTasks(header.ProjectId));
+            Assert.DoesNotContain(model.Tasks, task => task.Id == header.Id);
+        }
+    }
+
+    [SkippableFact]
+    public void PagesOpenFromWhatTheLastRefreshLoaded()
+    {
+        using var server = new TempServer();
+        using var store = server.Connect(listen: false);
+        var first = store.CreateProject("Website");
+        var second = store.CreateProject("Groceries");
+        store.CreateTask(store.Lanes(second.Id).First(lane => lane.Status == TaskStatus.Todo).Id, "Milk", false);
+        var model = new AppModel(store, Path.Combine(server.Folder, "unused.sqlite"), AppSettings.InMemory());
+        model.Destination = Destination.Project(first.Id);
+        Assert.True(model.WaitForStore());
+
+        // No waiting: the other project's lanes and work items are already here.
+        model.Destination = Destination.Project(second.Id);
+        Assert.Equal("Milk", model.Tasks.Single().Title);
+        Assert.NotEmpty(model.Lanes);
+        Assert.NotEmpty(model.LanesFor(first.Id));
+        Assert.True(model.WaitForStore());
+    }
+
+    [SkippableFact]
+    public void SearchAndHistoryArriveInTheBackground()
+    {
+        var (server, store, model, _, _) = BoardOnServer();
+        using (server)
+        using (store)
+        {
+            SearchResults? found = null;
+            model.Search("footer", results => found = results);
+            Assert.True(model.WaitForStore());
+            Assert.Equal("Footer", found?.Tasks.Single().Title);
+
+            var footer = model.Tasks.Single(task => task.Title == "Footer");
+            Assert.Empty(model.History(footer));
+            Assert.True(model.WaitForStore());
+            Assert.Contains(model.History(footer), change => change.Field == "created");
+        }
     }
 
     [SkippableFact]
