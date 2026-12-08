@@ -1,0 +1,7 @@
+# Only what the image build needs.
+*
+!AGENTS.md
+!core/
+!server/
+core/target/
+server/target/

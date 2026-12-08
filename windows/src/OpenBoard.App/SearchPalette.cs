@@ -29,6 +29,10 @@ public sealed class SearchPalette
     private readonly TextBlock empty = Ui.Text("", 14);
     private List<Item> results = new();
     private string? highlighted;
+    /// <summary>The text the shown results are for. Results come from the server a moment after typing,
+    /// so Enter waits for the current text's results rather than opening an older one's.</summary>
+    private string? shownQuery;
+    private bool openWhenShown;
     private bool actionsFirst;
     private bool shown;
     private bool attached;
@@ -66,8 +70,15 @@ public sealed class SearchPalette
                 case VirtualKey.Down: Move(1); e.Handled = true; break;
                 case VirtualKey.Up: Move(-1); e.Handled = true; break;
                 case VirtualKey.Enter when ReferenceEquals(FocusManager.GetFocusedElement(layer.XamlRoot), field):
-                    if (typing.IsEnabled) Refresh();
-                    if ((results.FirstOrDefault(item => item.Id == highlighted) ?? results.FirstOrDefault()) is { } chosen) Open(chosen);
+                    if (typing.IsEnabled || shownQuery != field.Text.Trim())
+                    {
+                        openWhenShown = true;
+                        Refresh();
+                    }
+                    else
+                    {
+                        OpenHighlighted();
+                    }
                     e.Handled = true;
                     break;
                 case VirtualKey.Escape: Close(); e.Handled = true; break;
@@ -138,6 +149,8 @@ public sealed class SearchPalette
         if (Model.IsSearching == shown) return;
         shown = Model.IsSearching;
         layer.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        openWhenShown = false;
+        shownQuery = null;
         if (!shown)
         {
             typing.Stop();
@@ -163,18 +176,36 @@ public sealed class SearchPalette
 
     private void Close() => Model.IsSearching = false;
 
+    private void OpenHighlighted()
+    {
+        if ((results.FirstOrDefault(item => item.Id == highlighted) ?? results.FirstOrDefault()) is { } chosen) Open(chosen);
+    }
+
     private void Refresh()
     {
         typing.Stop();
         var query = field.Text.Trim();
-        var items = new List<Item>();
         if (query.Length == 0)
+        {
+            Show(query, null);
+            return;
+        }
+        // On a server the results come back later; ones for text that has changed since are dropped.
+        Model.Search(query, found =>
+        {
+            if (shown && field.Text.Trim() == query) Show(query, found);
+        });
+    }
+
+    private void Show(string query, SearchResults? found)
+    {
+        var items = new List<Item>();
+        if (found is null)
         {
             items.AddRange(Model.Projects.Select(project => new Item("p-" + project.Id, Section.Projects, Project: project)));
         }
         else
         {
-            var found = Model.SearchAll(query);
             items.AddRange(found.Projects.Select(project => new Item("p-" + project.Id, Section.Projects, Project: project)));
             items.AddRange(found.Tasks.Select(task => new Item("t-" + task.Id, Section.Tasks, Task: task)));
             items.AddRange(found.Modules.Select(module => new Item("m-" + module.Id, Section.Modules, Module: module)));
@@ -189,7 +220,13 @@ public sealed class SearchPalette
             command.Title.ToLowerInvariant().Split(' ').FirstOrDefault()?.StartsWith(words[0], StringComparison.Ordinal) == true);
         results = items.OrderBy(item => Order(item.Section)).ToList();
         highlighted = results.FirstOrDefault()?.Id;
+        shownQuery = query;
         Render();
+        if (openWhenShown)
+        {
+            openWhenShown = false;
+            OpenHighlighted();
+        }
     }
 
     private int Order(Section section) => actionsFirst && section == Section.Actions ? -1 : (int)section;

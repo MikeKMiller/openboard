@@ -82,7 +82,6 @@ public sealed class SettingsWindow : Window
     {
         if (key == SettingKey.Appearance) root.RequestedTheme = shell.Root.RequestedTheme;
         if (key is SettingKey.AppIcon or SettingKey.AppIconLook) AppIcon.Apply(this, Settings);
-        if (key is SettingKey.LastBackupAt) DispatcherQueue.TryEnqueue(Render);
     }
 
     private void Render()
@@ -283,29 +282,92 @@ public sealed class SettingsWindow : Window
             Choice(SettingKey.DoneWindow, DoneWindow.Month, value => value.Title(), "setting-done-window"));
     }
 
+    /// <summary>What the last Test Connection said, kept across renders of the pane.</summary>
+    private string? serverStatus;
+
+    /// <summary>The OpenBoard server, which holds every project (<c>server/README.md</c>): its address,
+    /// this PC's token, a connection test, and a restart to reconnect after changing them. Then import
+    /// and export of the JSON file format.</summary>
     private IEnumerable<FrameworkElement> Data()
     {
-        var reveal = Ui.Button("Show in File Explorer", () => Explorer.Select(Model.StorePath)).Id("setting-show-data");
-        yield return Card("Data file", Model.StorePath, reveal, "");
-        yield return Heading("Backups");
-        yield return Card("Back up automatically every day", $"Backups are JSON exports kept next to your data. The newest {Backups.Kept} are kept.",
-            Switch(SettingKey.AutomaticBackups, "setting-backups"), "");
-        var last = Backups.LastBackup(Settings) is { } when ? when.ToString("g", CultureInfo.CurrentCulture) : "Never";
-        var show = Ui.Button("Show Backups", () =>
+        yield return Card("OpenBoard server", $"Connected to {Model.Store.Location}. Your projects are kept there, " +
+            "shared with your other devices and agents, and backed up by the server every day.", null, "");
+
+        var address = new TextBox
         {
-            var folder = Backups.Folder(Model.StorePath);
-            Directory.CreateDirectory(folder);
-            Explorer.Open(folder);
-        }).Id("setting-show-backups");
-        var now = Ui.Button("Back Up Now", () =>
+            Text = Settings.String(SettingKey.ServerUrl),
+            PlaceholderText = "http://openboard.internal:8410",
+            Width = 320,
+        }.Id("setting-server-url");
+        address.LostFocus += (_, _) => Settings.Set(SettingKey.ServerUrl, address.Text.Trim());
+        yield return Card("Server address", "The server's app API inside your Pangolin network.", address, "");
+
+        var hasToken = ServerCredentials.Has;
+        var token = new PasswordBox { PlaceholderText = hasToken ? "Saved ••••••" : "obt_…", Width = 320 }.Id("setting-server-token");
+        token.LostFocus += (_, _) =>
         {
-            if (Backups.BackUp(Model)) Render();
-        }, accent: true).Id("setting-back-up-now");
-        yield return Card("Last backup", last, Ui.Row(8, show, now));
+            if (token.Password.Trim() is not { Length: > 0 } secret) return;
+            try
+            {
+                ServerCredentials.Write(secret);
+                serverStatus = "Token saved. Reconnect to use it.";
+            }
+            catch (InvalidOperationException error)
+            {
+                serverStatus = error.Message;
+            }
+            DispatcherQueue.TryEnqueue(Render);
+        };
+        yield return Card("Token",
+            "Made for this PC on the server: openboard-server token create \"Desk PC\". It is kept in Windows Credential Manager.",
+            token, "");
+
+        var test = Ui.Button("Test Connection", () => _ = TestConnection(address.Text)).Id("setting-server-test");
+        var reconnect = Ui.Button("Reconnect", () => Restart(Model), accent: true).Id("setting-server-reconnect");
+        yield return Card("Connection", serverStatus ?? "Test a new address or token, then reconnect to use it.",
+            Ui.Row(8, test, reconnect), "");
+
         yield return Heading("Move your data");
         var import = Ui.Button("Import…", () => _ = DataTransfer.Import(shell, this)).Id("setting-import");
         var export = Ui.Button("Export…", () => _ = DataTransfer.Export(shell, this)).Id("setting-export");
-        yield return Card("Import or export", "Move your data to another computer or keep a copy anywhere. The file is the same JSON the Mac app reads.", Ui.Row(8, import, export), "");
+        yield return Card("Import or export", "Bring an OpenBoard export file into the server, or save a copy of everything as a file. The file is the same JSON the Mac app reads.",
+            Ui.Row(8, import, export), "");
+    }
+
+    private async Task TestConnection(string address)
+    {
+        Settings.Set(SettingKey.ServerUrl, address.Trim());
+        if (ServerCredentials.Read() is not { Length: > 0 } secret)
+        {
+            serverStatus = "Enter this PC’s token first.";
+            Render();
+            return;
+        }
+        var connection = new ServerConnection(address, secret);
+        serverStatus = "Connecting…";
+        Render();
+        try
+        {
+            var info = await Task.Run(() => ServerSetup.Check(connection));
+            serverStatus = $"Connected to OpenBoard server {info.ServerVersion} as “{info.TokenName}”.";
+        }
+        catch (CoreException error)
+        {
+            serverStatus = error.Message;
+        }
+        Render();
+    }
+
+    /// <summary>Starts OpenBoard again, which connects with the address and token now in Settings, after
+    /// the edits still on their way reach the server.</summary>
+    private static void Restart(AppModel model)
+    {
+        model.FinishWrites();
+        if (Environment.ProcessPath is { } path)
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = false });
+        }
+        Application.Current.Exit();
     }
 
     private IEnumerable<FrameworkElement> IconPage()

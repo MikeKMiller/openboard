@@ -1,6 +1,8 @@
 param(
     [Parameter(Mandatory)] [string] $App,
     [Parameter(Mandatory)] [string] $Out,
+    # openboard-server.exe: the app keeps no data of its own, so each run starts a server for it.
+    [Parameter(Mandatory)] [string] $Server,
     [string] $WinApp
 )
 $ErrorActionPreference = 'Stop'
@@ -12,7 +14,8 @@ $winappCli = if ($WinApp) {
 }
 $exe = Join-Path $App 'OpenBoard.exe'
 $command = Join-Path $App 'bin/openboard.exe'
-foreach ($file in $exe, $command) {
+$Server = (Resolve-Path -LiteralPath $Server -ErrorAction Stop).Path
+foreach ($file in $exe, $command, $Server) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing published file: $file" }
 }
 $script:failures = @()
@@ -55,6 +58,15 @@ function Agent {
     return $output | ConvertFrom-Json
 }
 
+# The app shows an edit at once and sends it to the server just after, so checks on the store retry briefly.
+function Eventually([scriptblock] $check, [int] $seconds = 5) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    while ($true) {
+        try { & $check; return } catch { if ((Get-Date) -gt $deadline) { throw } }
+        Start-Sleep -Milliseconds 200
+    }
+}
+
 function Step([string] $name, [scriptblock] $body) {
     try {
         & $body
@@ -74,7 +86,29 @@ foreach ($theme in @('light', 'dark')) {
     $script:shot = 0
     $folder = Join-Path $env:TEMP "openboard-ui-$theme-$([Guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    # The server keeps its data in $folder, so $script:store is the server's database: the openboard
+    # command checks it directly, and the server notices those writes and tells the app.
     $script:store = Join-Path $folder 'OpenBoard.sqlite'
+    $token = (& $Server --data $folder token create 'UI test' | Select-String '^obt_').Line.Trim()
+    if (-not $token) { throw 'openboard-server made no token.' }
+    # Port 0: the server picks a free port and prints its address.
+    $serverLog = Join-Path $folder 'server.log'
+    $serverProcess = Start-Process -FilePath $Server -PassThru -NoNewWindow -RedirectStandardError $serverLog `
+        -ArgumentList @('--data', $folder, '--api', '127.0.0.1:0', '--mcp', 'off', '--backups', '0', 'serve')
+    $deadline = (Get-Date).AddSeconds(15)
+    $address = $null
+    while (-not $address) {
+        if (Test-Path $serverLog) {
+            $line = Get-Content $serverLog | Select-String 'app API on (\S+)' | Select-Object -First 1
+            if ($line) { $address = $line.Matches[0].Groups[1].Value }
+        }
+        if (-not $address) {
+            if ((Get-Date) -gt $deadline) { throw 'openboard-server did not start.' }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    $env:APP_SERVER_URL = "http://$address"
+    $env:APP_SERVER_TOKEN = $token
     $env:APP_STORE = $script:store
     $env:APP_SEED = '1'
     $env:APP_SET = "appearance=$theme,launchPage=home"
@@ -98,6 +132,7 @@ foreach ($theme in @('light', 'dark')) {
         $log = Join-Path $folder 'app.log'
         if (Test-Path $log) { Get-Content $log -Tail 30 | Write-Host }
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue
         throw
     }
 
@@ -133,8 +168,10 @@ foreach ($theme in @('light', 'dark')) {
         Ui wait-for 'panel-id' --value 'WEB-7' --timeout 10000 | Out-Null
         Set-UiValue 'panel-title' 'Write the About page, take two'
         Start-Sleep -Seconds 3
-        $task = Agent show WEB-7
-        if ($task.title -ne 'Write the About page, take two') { throw "title is '$($task.title)'" }
+        Eventually {
+            $task = Agent show WEB-7
+            if ($task.title -ne 'Write the About page, take two') { throw "title is '$($task.title)'" }
+        }
         Invoke-Ui 'panel-close'
         Gone 'task-panel'
     }
@@ -146,15 +183,18 @@ foreach ($theme in @('light', 'dark')) {
         Shot 'new-task-sheet' -Screen
         Keys 'ctrl+enter'
         Gone 'task-sheet'
-        $found = Agent search 'Made by the UI test'
-        if (@($found).Count -lt 1) { throw 'the new work item is not in the store' }
+        Eventually {
+            $found = Agent search 'Made by the UI test'
+            if (@($found).Count -lt 1) { throw 'the new work item is not in the store' }
+        }
     }
 
     Step 'drag a card to another lane' {
         Ui drag 'card-WEB-5' 'lane-In Progress' --dwell-ms 400 | Out-Null
-        Start-Sleep -Seconds 1
-        $task = Agent show WEB-5
-        if ($task.status -ne 'doing') { throw "WEB-5 is '$($task.status)' after the drag" }
+        Eventually {
+            $task = Agent show WEB-5
+            if ($task.status -ne 'doing') { throw "WEB-5 is '$($task.status)' after the drag" }
+        }
         Shot 'board-after-drag'
     }
 
@@ -250,15 +290,16 @@ foreach ($theme in @('light', 'dark')) {
         Wait 'task-panel'
         Invoke-Ui 'menu-task'
         Invoke-Ui 'command-mark-done'
-        Start-Sleep -Seconds 1
-        if ((Agent show WEB-6).status -ne 'done') { throw 'WEB-6 is not done' }
+        Eventually { if ((Agent show WEB-6).status -ne 'done') { throw 'WEB-6 is not done' } }
         Invoke-Ui 'card-WEB-6'
         Wait 'task-panel'
         Invoke-Ui 'menu-task'
         Invoke-Ui 'command-archive-task'
         Gone 'card-WEB-6'
-        $archived = Agent tasks WEB --archived
-        if (-not (@($archived) | Where-Object { $_.id -eq 'WEB-6' })) { throw 'WEB-6 is not archived' }
+        Eventually {
+            $archived = Agent tasks WEB --archived
+            if (-not (@($archived) | Where-Object { $_.id -eq 'WEB-6' })) { throw 'WEB-6 is not archived' }
+        }
         Invoke-Ui 'menu-project'
         Invoke-Ui 'command-archived-items'
         Wait 'archived-items'
@@ -369,6 +410,7 @@ foreach ($theme in @('light', 'dark')) {
     }
 
     Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1
 }
 

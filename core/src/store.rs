@@ -659,10 +659,43 @@ impl ProjectStore {
     }
 }
 
+/// For the OpenBoard server: not part of the app's interface.
 impl ProjectStore {
+    /// Rows changed since the store was opened, by this connection. The server compares it before and
+    /// after a request to know whether to tell clients to reload.
+    pub fn total_changes(&self) -> u64 {
+        self.connection().total_changes()
+    }
+
+    /// Writes a consistent copy of the whole store to `path` (SQLite's `VACUUM INTO`), safe to run
+    /// while the store is in use. `path` must not exist yet.
+    pub fn backup_to(&self, path: &str) -> Result<(), CoreError> {
+        self.connection().execute("VACUUM INTO ?1", [path])?;
+        Ok(())
+    }
+
     fn connection(&self) -> MutexGuard<'_, Connection> {
         self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+thread_local! {
+    /// Who the changes made on this thread are for; see [`with_history_source`].
+    static HISTORY_SOURCE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Runs `body` with every History entry it records marked as made by `source` (a token's name on the
+/// server). The store's methods run on the calling thread, so the mark can't leak into another
+/// request's changes.
+pub fn with_history_source<T>(source: &str, body: impl FnOnce() -> T) -> T {
+    let previous = HISTORY_SOURCE.with(|current| current.replace(source.to_string()));
+    let result = body();
+    HISTORY_SOURCE.with(|current| *current.borrow_mut() = previous);
+    result
+}
+
+fn history_source() -> String {
+    HISTORY_SOURCE.with(|current| current.borrow().clone())
 }
 
 fn record(connection: &Connection, task_id: &str, field: &str, old: &str, new: &str) -> Result<(), CoreError> {
@@ -674,6 +707,7 @@ fn record(connection: &Connection, task_id: &str, field: &str, old: &str, new: &
             field: field.into(),
             old_value: old.into(),
             new_value: new.into(),
+            source: history_source(),
         },
     )
 }
@@ -687,14 +721,15 @@ const TEXT_EDIT_WINDOW_MS: i64 = 60_000;
 /// so History shows "before → after" once. Typed back to where it began, the entry goes away.
 fn record_text(connection: &Connection, task_id: &str, field: &str, old: &str, new: &str) -> Result<(), CoreError> {
     let now = db::now_millis();
-    if let Some((seq, at, last_field, first_value)) = db::latest_change(connection, task_id)?
-        && last_field == field
-        && now - at < TEXT_EDIT_WINDOW_MS
+    if let Some(latest) = db::latest_change(connection, task_id)?
+        && latest.field == field
+        && latest.source == history_source()
+        && now - latest.at < TEXT_EDIT_WINDOW_MS
     {
-        return if first_value == new {
-            db::delete_change(connection, seq)
+        return if latest.old_value == new {
+            db::delete_change(connection, latest.seq)
         } else {
-            db::extend_change(connection, seq, new, now)
+            db::extend_change(connection, latest.seq, new, now)
         };
     }
     record(connection, task_id, field, old, new)
@@ -1485,6 +1520,52 @@ mod tests {
         assert_eq!(copy.task_history(task.id.clone()).unwrap(), history);
         store.delete_task(task.id.clone()).unwrap();
         assert!(store.task_history(task.id.clone()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn history_names_who_made_each_change_through_the_server() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let task = with_history_source("Claude", || store.create_task(todo.id.clone(), "Draft".into(), false)).unwrap();
+        let task = with_history_source("Claude", || {
+            store.update_task(TaskItem { title: "Draft post".into(), ..task.clone() })
+        })
+        .unwrap();
+        // A title edit by someone else within the minute is a new entry, not folded into Claude's.
+        store.update_task(TaskItem { title: "Draft blog post".into(), ..task }).unwrap();
+
+        let history = store.task_history(task_id(&store, &project)).unwrap();
+        let rows: Vec<(&str, &str, &str)> =
+            history.iter().map(|c| (c.field.as_str(), c.new_value.as_str(), c.source.as_str())).collect();
+        assert_eq!(
+            rows,
+            [("title", "Draft blog post", ""), ("title", "Draft post", "Claude"), ("created", "To Do", "Claude")]
+        );
+        assert_eq!(history_source(), "", "the mark ends with its block");
+
+        let copy = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        copy.import_json(store.export_json().unwrap(), ImportMode::Replace).unwrap();
+        assert_eq!(copy.task_history(task_id(&store, &project)).unwrap(), history);
+    }
+
+    fn task_id(store: &ProjectStore, project: &Project) -> String {
+        store.tasks(project.id.clone()).unwrap()[0].id.clone()
+    }
+
+    #[test]
+    fn backup_writes_a_copy_that_opens() {
+        let folder = std::env::temp_dir().join(format!("openboard-backup-{}", db::new_id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("copy.sqlite");
+        let store = store();
+        store.create_project("Website".into()).unwrap();
+        assert!(store.total_changes() > 0);
+        store.backup_to(path.to_str().unwrap()).unwrap();
+        let copy = ProjectStore::open(path.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(copy.projects(false).unwrap().len(), 1);
+        drop(copy);
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

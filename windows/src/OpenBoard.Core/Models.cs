@@ -111,6 +111,8 @@ public sealed record TaskChange
     public string Field { get; set; } = "";
     public string OldValue { get; set; } = "";
     public string NewValue { get; set; } = "";
+    /// <summary>Who made the change through the OpenBoard server (a token's name); empty for this device.</summary>
+    public string Source { get; set; } = "";
 }
 
 public sealed record NewProject

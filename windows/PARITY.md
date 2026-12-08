@@ -18,12 +18,13 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | 1.3 | Export format v8, imports of every older version and `openagile` files | Same `transfer.rs`; Import/Export menus | R, C |
 | 1.4 | `openboard` command (projects, tasks, show, search, add, edit, move, done, archive, restore, delete, help) | `bin/openboard.exe` | R, CI smoke |
 | 1.5 | `openboard mcp` stdio MCP server | Same binary | R, CI smoke |
-| 1.6 | Default store `~/Library/Application Support/OpenBoard/OpenBoard.sqlite` | `%APPDATA%\OpenBoard\OpenBoard.sqlite` (CLI and app agree) | R |
+| 1.6 | Default store `~/Library/Application Support/OpenBoard/OpenBoard.sqlite` | **Differs by design:** no local store. Data is only on the OpenBoard server; `%APPDATA%\OpenBoard` holds settings | C |
 | 1.7 | `--store` / `OPENBOARD_STORE` | Same | R |
 | 1.8 | Data under the previous name (OpenAgile) adopted on first start | Same (`%APPDATA%\OpenAgile`) | R |
-| 1.9 | App reloads within ~1 s after another connection writes (`data_version`) | Same 1 s poll, skipped while dragging/renaming/drafting | C, U |
+| 1.9 | App reloads within ~1 s after another connection writes (`data_version`) | Same 1 s poll, reading the server's event stream (no round trip); skipped while dragging/renaming/drafting | C, U |
 | 1.10 | Swift↔Rust bridge (UniFFI) | C ABI JSON bridge (`core/src/ffi.rs`): panic-safe, null-safe, owned strings freed by Rust; C# `ProjectStore` wrapper | R, C |
 | 1.11 | The command reachable from a shell (`~/.local/bin/openboard` link) | Settings › General › "Add openboard to PATH" (user PATH) | U (button present) |
+| 1.12 | (Windows first) Data on the OpenBoard server, the only store (`core/SERVER.md`) | `RemoteTransport`; Connect window on first start; Settings › Data (address, token in Credential Manager, Test Connection, Reconnect); background store work with edits shown first; live reload from the server's events; connection bar | C (`ServerTests`, all tests), U |
 
 ## 2. Window and chrome
 
@@ -37,7 +38,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | 2.6 | Hide sidebar (⌘S); hidden sidebar peeks from left edge (setting) | Ctrl+S; peek overlay on pointer at left edge | U |
 | 2.7 | Light/Dark/System appearance; accent color choice (system + 9) | `RequestedTheme`; accent brushes overridden | U |
 | 2.8 | Dock icon: 10 styles × light/dark, changes at once | Taskbar/window icon rendered at run time from the same drawings; default `.ico` baked into the exe | U |
-| 2.9 | "Can't Open Your Data" screen when the store fails | Same | C |
+| 2.9 | "Can't Open Your Data" screen when the store fails | "Can't use the OpenBoard server" with Try Again and Change Server | U |
 | 2.10 | Error alert "Something Went Wrong" for any store failure | ContentDialog | U |
 | 2.11 | One thing open at a time (search, sheets, popovers, prompts) | `Presentation` in `AppModel.Opened()` | C (model), U |
 
@@ -188,7 +189,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | 16.2 | Appearance | Theme, accent, density, page frame (on, width, corners, full screen) | U |
 | 16.3 | Sidebar | Peek on left edge, project theme tint (window/sidebar/off), swipe, show modules and labels | U |
 | 16.4 | Board | Card style, card fields, backlog column, done window | U |
-| 16.5 | Data | Data file path + Show in Explorer, daily automatic backups (14 kept), last backup, Show Backups, Back Up Now, Import, Export (Add `openboard` to PATH is under General) | C (backups), U |
+| 16.5 | Data | Server address, token, Test Connection, Reconnect, Import, Export. **Differs by design:** no data file or PC backups; the server backs up daily (Add `openboard` to PATH is under General) | U |
 | 16.6 | Icon | Look light/dark, 10 styles | U |
 | 16.7 | Settings persisted; previous-name settings adopted; test runs use cleared settings and `APP_SET` | `%APPDATA%\OpenBoard\settings.json` | C |
 
@@ -215,7 +216,7 @@ Destructive items have no text-editing shortcut (Delete only acts on the board/l
 
 | # | macOS | Windows | Check |
 |---|---|---|---|
-| 18.1 | `APP_STORE` (only in /tmp for tests), `APP_SEED=1`, `APP_SET` | Same variables; test stores must be under `%TEMP%` | U |
+| 18.1 | `APP_STORE` (only in /tmp for tests), `APP_SEED=1`, `APP_SET` | `APP_STORE` (a path under `%TEMP%` for settings and the log), `APP_SERVER_URL` and `APP_SERVER_TOKEN` for the test's server, `APP_SEED=1`, `APP_SET` | U |
 | 18.2 | Seed data (3 projects) | Ported | C, U |
 | 18.3 | `tools/snap.sh` snapshot checks (MODAL, SHORTCUT, SEARCH, NEWPROJECT, PROJECTMENU, PROJECTLIST, PINS, COMMAND, RENAME, HISTORY, CREATE, MARKDOWN, EDIT, DROP, AGENT, ARCHIVE) | `windows/tests/ui/run.ps1` with WinApp CLI (`winapp ui`) + screenshots light/dark | U |
 | 18.4 | Release: DMG on tag | GitHub Actions `release.yml`: self-contained zips (x64, arm64) with app + `openboard.exe`, attached to the release after the DMG job | CI |

@@ -70,15 +70,18 @@ public class StoreTests
     }
 
     [Fact]
-    public void DataVersionMovesWhenAnotherConnectionWrites()
+    public void DataVersionMovesWhenAnotherDeviceWrites()
     {
         using var temp = new TempStore(seeded: true);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (temp.Store.ConnectionState != ConnectionState.Connected && DateTime.UtcNow < deadline) Thread.Sleep(20);
         var before = temp.Store.DataVersion();
-        using (var agent = ProjectStore.Open(temp.Path))
+        using (var agent = temp.Server.Connect(listen: false))
         {
             var project = agent.Projects(false)[0];
             agent.CreateTask(agent.Lanes(project.Id)[1].Id, "From an agent", false);
         }
+        while (temp.Store.DataVersion() == before && DateTime.UtcNow < deadline) Thread.Sleep(20);
         Assert.NotEqual(before, temp.Store.DataVersion());
     }
 

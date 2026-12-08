@@ -85,12 +85,11 @@ public sealed class InstantPager : IPager
     public string? CurrentId(AppModel model) => anchor ?? (model.ProjectDraft is not null ? AppModel.DraftId : model.SpaceId);
 }
 
-public sealed class AppModel : INotifyPropertyChanged
+public sealed partial class AppModel : INotifyPropertyChanged
 {
     public const string DraftId = "new-project";
 
     public ProjectStore Store { get; }
-    public string StorePath { get; }
     public AppSettings Settings { get; }
     public IPager Pager { get; set; } = new InstantPager();
 
@@ -107,12 +106,23 @@ public sealed class AppModel : INotifyPropertyChanged
     private string? lastSpaceId;
     private long seenDataVersion;
 
-    public AppModel(ProjectStore store, string storePath, AppSettings settings)
+    /// <summary>A model on <paramref name="store"/>, which must be an OpenBoard server: the app keeps no
+    /// data of its own. The first load waits, so the window opens with its data.</summary>
+    public AppModel(ProjectStore store, AppSettings settings) : this(store, settings, SynchronizationContext.Current)
     {
+    }
+
+    /// <summary>Hands results back through <paramref name="context"/>: the window's thread in the app, a
+    /// <see cref="QueuedContext"/> in tests.</summary>
+    internal AppModel(ProjectStore store, AppSettings settings, SynchronizationContext? context)
+    {
+        if (!store.IsRemote) throw new ArgumentException("OpenBoard for Windows works only with an OpenBoard server.", nameof(store));
         Store = store;
-        StorePath = storePath;
         Settings = settings;
-        Projects = Attempt(() => store.Projects(false)) ?? new List<Project>();
+        worker = new StoreWorker();
+        ui = context;
+        var initial = Attempt(() => LoadEverything(store));
+        Projects = initial?.Projects ?? new List<Project>();
         var last = settings.String(SettingKey.LastProjectId);
         lastSpaceId = last.Length > 0 ? last : null;
         if (settings.Choice(SettingKey.LaunchPage, LaunchPage.LastProject) == LaunchPage.LastProject
@@ -120,8 +130,8 @@ public sealed class AppModel : INotifyPropertyChanged
         {
             destination = Destination.Project(id);
         }
-        Reload();
-        seenDataVersion = Attempt(() => store.DataVersion());
+        ConnectionState = store.ConnectionState;
+        if (initial is not null) ApplySnapshot(initial);
     }
 
     private bool Set<T>(ref T field, T value, [CallerMemberName] string name = "")
@@ -243,16 +253,16 @@ public sealed class AppModel : INotifyPropertyChanged
     public string Identifier(TaskItem task) => $"{ProjectOf(task)?.Key ?? ""}-{task.Number}";
 
     public IReadOnlyList<Lane> LanesFor(string projectId) =>
-        projectId == SelectedProject?.Id ? Lanes : Attempt(() => Store.Lanes(projectId)) ?? new List<Lane>();
+        projectId == SelectedProject?.Id ? Lanes : Cached(projectId)?.Lanes ?? new List<Lane>();
 
     public IReadOnlyList<TaskLabel> LabelsFor(string projectId) =>
-        projectId == SelectedProject?.Id ? Labels : Attempt(() => Store.Labels(projectId)) ?? new List<TaskLabel>();
+        projectId == SelectedProject?.Id ? Labels : Cached(projectId)?.Labels ?? new List<TaskLabel>();
 
     public IReadOnlyList<TaskItem> TasksFor(string projectId) =>
-        projectId == SelectedProject?.Id ? Tasks : Attempt(() => Store.Tasks(projectId)) ?? new List<TaskItem>();
+        projectId == SelectedProject?.Id ? Tasks : Cached(projectId)?.Tasks ?? new List<TaskItem>();
 
     public IReadOnlyList<Module> ModulesFor(string projectId) =>
-        projectId == SelectedProject?.Id ? Modules : Attempt(() => Store.Modules(projectId)) ?? new List<Module>();
+        projectId == SelectedProject?.Id ? Modules : Cached(projectId)?.Modules ?? new List<Module>();
 
     public List<TaskLabel> LabelsOf(TaskItem task)
     {
@@ -267,11 +277,7 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public List<TaskItem> TasksInModule(Module module) => Tasks.Where(task => task.ModuleId == module.Id).ToList();
 
-    public List<TaskChange> History(TaskItem task)
-    {
-        try { return Store.TaskHistory(task.Id); }
-        catch (CoreException) { return new List<TaskChange>(); }
-    }
+    public List<TaskChange> History(TaskItem task) => RemoteHistory(task);
 
 
     public IReadOnlyList<Pin> PinsFor(string projectId) =>
@@ -279,19 +285,20 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public void PinItem(PinKind kind, string itemId)
     {
-        Attempt(() => Store.PinItem(kind, itemId));
+        Write(store => store.PinItem(kind, itemId));
         ReloadPins();
     }
 
     public void Unpin(PinKind kind, string itemId)
     {
-        Attempt(() => Store.UnpinItem(kind, itemId));
+        Write(store => store.UnpinItem(kind, itemId));
         ReloadPins();
     }
 
     public void MovePin(string pinId, int index)
     {
-        Attempt(() => Store.MovePin(pinId, Math.Max(0, index)));
+        MovePinLocally(pinId, index);
+        Write(store => store.MovePin(pinId, Math.Max(0, index)));
         ReloadPins();
     }
 
@@ -313,49 +320,22 @@ public sealed class AppModel : INotifyPropertyChanged
         return items;
     }
 
-    public void ReloadPins()
-    {
-        var loaded = new Dictionary<string, List<Pin>>();
-        foreach (var project in Projects)
-        {
-            List<Pin> pins;
-            try { pins = Store.Pins(project.Id); }
-            catch (CoreException) { pins = new List<Pin>(); }
-            if (pins.Count > 0) loaded[project.Id] = pins;
-        }
-        pinsByProject = loaded;
-        Reloaded?.Invoke();
-    }
+    public void ReloadPins() => RequestRefresh();
 
+    /// <summary>Loads everything the window shows again, in the background (<see cref="RequestRefresh"/>).</summary>
+    public void Reload() => RequestRefresh();
 
-    public void Reload()
-    {
-        Projects = Attempt(() => Store.Projects(false)) ?? new List<Project>();
-        Changed(nameof(Projects));
-        ReloadPins();
-        if (destination.ProjectId is { } id && Projects.All(project => project.Id != id))
-        {
-            Destination = Destination.Home;
-        }
-        ReloadTasks();
-    }
-
+    /// <summary>Shows the page from what the last refresh loaded, and refreshes in the background.</summary>
     public void ReloadTasks()
     {
-        if (destination.ProjectId is { } id)
-        {
-            Lanes = Attempt(() => Store.Lanes(id)) ?? new List<Lane>();
-            Labels = Attempt(() => Store.Labels(id)) ?? new List<TaskLabel>();
-            Modules = Attempt(() => Store.Modules(id)) ?? new List<Module>();
-            Tasks = Attempt(() => Store.Tasks(id)) ?? new List<TaskItem>();
-        }
-        else
-        {
-            Lanes = Array.Empty<Lane>();
-            Labels = Array.Empty<TaskLabel>();
-            Modules = Array.Empty<Module>();
-            Tasks = Projects.SelectMany(project => Attempt(() => Store.Tasks(project.Id)) ?? new List<TaskItem>()).ToList();
-        }
+        ShowPageFromCache();
+        if (!applyingSnapshot) RequestRefresh();
+    }
+
+    /// <summary>Tells the window the page's work items changed, after dropping filters and a selection
+    /// that no longer apply.</summary>
+    private void PublishPage()
+    {
         LabelFilter = LabelFilter.Where(id => Labels.Any(label => label.Id == id)).ToHashSet();
         if (ModuleFilter is { } module && Modules.All(item => item.Id != module)) ModuleFilter = null;
         tasksByLane = Tasks.GroupBy(task => task.LaneId).ToDictionary(group => group.Key, group => group.ToList());
@@ -366,8 +346,23 @@ public sealed class AppModel : INotifyPropertyChanged
         Reloaded?.Invoke();
     }
 
+    /// <summary>Whether the data is on this PC, or how the connection to the server is.</summary>
+    public ConnectionState ConnectionState { get; private set; } = ConnectionState.Local;
+
+    /// <summary>Called once a second: reloads when someone else changed the store, and notes changes in
+    /// the connection to the server.</summary>
     public bool PollOutsideChanges()
     {
+        var state = Store.ConnectionState;
+        if (state != ConnectionState)
+        {
+            var reconnected = state == ConnectionState.Connected;
+            ConnectionState = state;
+            Changed(nameof(ConnectionState));
+            // Edits that failed while the server was out of reach still show; the server's state replaces
+            // them even if nothing changed there meanwhile (its revision would be the same).
+            if (reconnected) RequestRefresh();
+        }
         long version;
         try { version = Store.DataVersion(); }
         catch (CoreException) { return false; }
@@ -431,7 +426,6 @@ public sealed class AppModel : INotifyPropertyChanged
     }
 
 
-    public SearchResults SearchAll(string query) => Attempt(() => Store.Search(query, 40)) ?? new SearchResults();
 
 
     private void ReplaceLocally(TaskItem task, int index)
@@ -439,6 +433,7 @@ public sealed class AppModel : INotifyPropertyChanged
         var list = Tasks.ToList();
         list[index] = task;
         Tasks = list;
+        KeepPageInCache();
         tasksByLane = Tasks.GroupBy(item => item.LaneId).ToDictionary(group => group.Key, group => group.ToList());
         Changed(nameof(Tasks));
         Changed(nameof(SelectedTask));
@@ -628,11 +623,13 @@ public sealed class AppModel : INotifyPropertyChanged
         Changed(nameof(OpenPresentation));
     }
 
+    /// <summary>Runs a store call and shows its error, if any, as <see cref="ErrorMessage"/>. On a server
+    /// the call waits its turn behind the background work, so it sees every change sent before it.</summary>
     public T? Attempt<T>(Func<T> operation)
     {
         try
         {
-            return operation();
+            return worker.RunAndWait(operation);
         }
         catch (CoreException error)
         {
@@ -645,7 +642,7 @@ public sealed class AppModel : INotifyPropertyChanged
     {
         try
         {
-            operation();
+            worker.RunAndWait(() => { operation(); return true; });
             return true;
         }
         catch (CoreException error)
@@ -706,8 +703,7 @@ public sealed class AppModel : INotifyPropertyChanged
         {
             if (ProjectDraft is not { } draft) return "";
             if (DraftKeyEdited) return draft.Key.ToUpperInvariant();
-            try { return Store.SuggestProjectKey(draft.Name); }
-            catch (CoreException) { return ""; }
+            return RemoteKey(draft.Name);
         }
     }
 
@@ -872,7 +868,11 @@ public sealed class AppModel : INotifyPropertyChanged
     {
         var ids = task.LabelIds.ToHashSet();
         if (!ids.Remove(label.Id)) ids.Add(label.Id);
-        Attempt(() => Store.SetTaskLabels(task.Id, ids));
+        if (Tasks.ToList().FindIndex(item => item.Id == task.Id) is var at and >= 0)
+        {
+            ReplaceLocally(Tasks[at] with { LabelIds = ids.ToList() }, at);
+        }
+        Write(store => store.SetTaskLabels(task.Id, ids));
         ReloadTasks();
     }
 
@@ -964,17 +964,22 @@ public sealed class AppModel : INotifyPropertyChanged
         TaskDraft = draft;
     }
 
+    /// <summary>Creates the sheet's work item in the background. Returns false only when the title is
+    /// empty, so the sheet stays open; a failure on the server shows as <see cref="ErrorMessage"/>.</summary>
     public bool Create(TaskDraft draft)
     {
-        if (Attempt(() => Store.CreateTask(draft.LaneId, draft.Title, NewTasksGoOnTop)) is not { } task) return false;
-        var edited = task with
+        if (draft.Title.Trim().Length == 0) return false;
+        // The sheet reuses its draft right away (Create More clears it), so the work takes a copy.
+        var top = NewTasksGoOnTop;
+        var (laneId, title, notes, kind, priority, due, module) =
+            (draft.LaneId, draft.Title, draft.Notes, draft.Kind, draft.Priority, draft.DueDate, draft.ModuleId);
+        var labels = draft.LabelIds.ToList();
+        return Write(store =>
         {
-            Notes = draft.Notes, Kind = draft.Kind, Priority = draft.Priority, DueDate = draft.DueDate, ModuleId = draft.ModuleId,
-        };
-        Attempt(() => Store.UpdateTask(edited));
-        if (draft.LabelIds.Count > 0) Attempt(() => Store.SetTaskLabels(task.Id, draft.LabelIds));
-        ReloadTasks();
-        return true;
+            var created = store.CreateTask(laneId, title, top);
+            store.UpdateTask(created with { Notes = notes, Kind = kind, Priority = priority, DueDate = due, ModuleId = module });
+            if (labels.Count > 0) store.SetTaskLabels(created.Id, labels);
+        });
     }
 
     public void OpenInSheet(TaskItem task) => TaskDraft = TaskDraft.Editing(task);
@@ -989,7 +994,15 @@ public sealed class AppModel : INotifyPropertyChanged
             Title = title, Notes = draft.Notes, Kind = draft.Kind, Priority = draft.Priority, DueDate = draft.DueDate,
             ModuleId = draft.ModuleId,
         });
-        if (!task.LabelIds.ToHashSet().SetEquals(draft.LabelIds)) Attempt(() => Store.SetTaskLabels(id, draft.LabelIds));
+        if (!task.LabelIds.ToHashSet().SetEquals(draft.LabelIds))
+        {
+            var labels = draft.LabelIds.ToList();
+            if (Tasks.ToList().FindIndex(item => item.Id == id) is var at and >= 0)
+            {
+                ReplaceLocally(Tasks[at] with { LabelIds = labels }, at);
+            }
+            Write(store => store.SetTaskLabels(id, labels));
+        }
         if (draft.LaneId != task.LaneId && LanesFor(task.ProjectId).FirstOrDefault(lane => lane.Id == draft.LaneId) is { } target)
         {
             MoveTask(id, target, 0);
@@ -1000,15 +1013,20 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public bool AddTask(string title, Lane lane)
     {
-        if (Attempt(() => Store.CreateTask(lane.Id, title, NewTasksGoOnTop)) is not { } task) return false;
-        if (ModuleFilter is { } module) Attempt(() => Store.UpdateTask(task with { ModuleId = module }));
-        ReloadTasks();
-        return true;
+        if (title.Trim().Length == 0) return false;
+        var top = NewTasksGoOnTop;
+        var filtered = ModuleFilter;
+        return Write(store =>
+        {
+            var created = store.CreateTask(lane.Id, title, top);
+            if (filtered is not null) store.UpdateTask(created with { ModuleId = filtered });
+        });
     }
 
     public void MoveTask(string taskId, Lane lane, int index)
     {
-        Attempt(() => Store.MoveTask(taskId, lane.Id, Math.Max(index, 0)));
+        MoveLocally(taskId, lane, Math.Max(index, 0));
+        Write(store => store.MoveTask(taskId, lane.Id, Math.Max(index, 0)));
         ReloadTasks();
     }
 
@@ -1029,7 +1047,7 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public void SetTaskStatus(TaskStatus status, TaskItem task)
     {
-        Attempt(() => Store.SetTaskStatus(task.Id, status));
+        Write(store => store.SetTaskStatus(task.Id, status));
         ReloadTasks();
     }
 
@@ -1054,8 +1072,8 @@ public sealed class AppModel : INotifyPropertyChanged
         var list = Tasks.ToList();
         var index = list.FindIndex(item => item.Id == task.Id);
         if (index < 0 || list[index].Same(task) || task.Title.Trim().Length == 0) return;
-        if (Attempt(() => Store.UpdateTask(task)) is not { } saved) return;
-        ReplaceLocally(saved, index);
+        ReplaceLocally(task, index);
+        Write(store => store.UpdateTask(task));
     }
 
     public void RequestDelete(TaskItem task)
@@ -1067,14 +1085,15 @@ public sealed class AppModel : INotifyPropertyChanged
     public void ArchiveTask(TaskItem task)
     {
         if (SelectedTaskId == task.Id) SelectedTaskId = null;
-        Attempt(() => Store.ArchiveTask(task.Id));
+        RemoveLocally(task.Id);
+        Write(store => store.ArchiveTask(task.Id));
         ReloadTasks();
         ReloadPins();
     }
 
     public void RestoreTask(TaskItem task)
     {
-        Attempt(() => Store.RestoreTask(task.Id));
+        Write(store => store.RestoreTask(task.Id));
         ReloadTasks();
     }
 
@@ -1082,7 +1101,8 @@ public sealed class AppModel : INotifyPropertyChanged
 
     public void DeleteTask(TaskItem task)
     {
-        Attempt(() => Store.DeleteTask(task.Id));
+        RemoveLocally(task.Id);
+        Write(store => store.DeleteTask(task.Id));
         TaskPendingDeletion = null;
         ReloadTasks();
         ReloadPins();

@@ -78,6 +78,7 @@ public class ModelTests
         draft.Priority = Priority.High;
         draft.LabelIds = new() { model.Labels[0].Id };
         Assert.True(model.Create(draft));
+        Assert.True(model.WaitForStore());
         var task = model.Tasks.Single(item => item.Title == "Add a sitemap");
         Assert.Equal(Priority.High, task.Priority);
         Assert.Single(task.LabelIds);
@@ -86,6 +87,7 @@ public class ModelTests
         edit.Title = "  Add a sitemap.xml ";
         edit.LaneId = model.BoardLanes.First(lane => lane.Status == TaskStatus.Done).Id;
         Assert.True(model.Apply(edit));
+        Assert.True(model.WaitForStore());
         task = model.Tasks.Single(item => item.Id == task.Id);
         Assert.Equal("Add a sitemap.xml", task.Title);
         Assert.Equal(TaskStatus.Done, task.Status);
@@ -102,9 +104,11 @@ public class ModelTests
         model.Destination = Destination.Project(model.Projects[0].Id);
         var todo = model.BoardLanes.First(lane => lane.Status == TaskStatus.Todo);
         model.AddTask("Last", todo);
+        Assert.True(model.WaitForStore());
         Assert.Equal("Last", model.TasksIn(todo)[^1].Title);
         settings.Set(SettingKey.NewTaskPosition, NewTaskPosition.Top);
         model.AddTask("First", todo);
+        Assert.True(model.WaitForStore());
         Assert.Equal("First", model.TasksIn(todo)[0].Title);
     }
 
@@ -134,6 +138,7 @@ public class ModelTests
         var receiving = model.LaneReceivingTasks(review)!;
         Assert.Equal(TaskStatus.Doing, receiving.Status);
         model.DeleteLane(review);
+        Assert.True(model.WaitForStore());
         Assert.DoesNotContain(model.Lanes, lane => lane.Id == review.Id);
         Assert.Contains(model.TasksIn(receiving), task => task.Title == "Contact page copy");
     }
@@ -150,15 +155,18 @@ public class ModelTests
         model.SelectedTaskId = contact.Id;
         model.ArchiveTask(contact);
         Assert.Null(model.SelectedTaskId);
+        Assert.True(model.WaitForStore());
         Assert.Single(model.ArchivedTasks(web.Id));
         Assert.False(model.IsPinned(PinKind.Task, contact.Id, web.Id));
         model.RestoreTask(contact);
+        Assert.True(model.WaitForStore());
         Assert.Contains(model.Tasks, task => task.Id == contact.Id);
 
         model.RequestDelete(contact);
         Assert.Equal(contact.Id, model.TaskPendingDeletion?.Id);
         settings.Set(SettingKey.ConfirmDeletes, false);
         model.RequestDelete(contact);
+        Assert.True(model.WaitForStore());
         Assert.DoesNotContain(model.Tasks, task => task.Id == contact.Id);
     }
 
@@ -170,6 +178,8 @@ public class ModelTests
         model.BeginNewProject();
         Assert.NotNull(model.ProjectDraft);
         model.EditDraft(draft => draft with { Name = "Garden" });
+        _ = model.DraftKey; // asks the server; the answer arrives in the background
+        Assert.True(model.WaitForStore());
         Assert.Equal("GAR", model.DraftKey);
         Assert.Equal(3, temp.Store.Projects(false).Count);
         model.CancelNewProject();
@@ -179,6 +189,7 @@ public class ModelTests
         model.EditDraft(draft => draft with { Name = "Garden", Key = "gdn", ThemeColors = new() { "#46A758" } });
         model.DraftKeyEdited = true;
         Assert.True(model.CreateDraftProject());
+        Assert.True(model.WaitForStore());
         Assert.Null(model.ProjectDraft);
         var garden = model.SelectedProject!;
         Assert.Equal("GDN", garden.Key);
@@ -205,15 +216,21 @@ public class ModelTests
         using var temp = new TempStore(seeded: true);
         var model = temp.Model();
         model.Destination = Destination.Project(model.Projects[0].Id);
-        Assert.False(model.PollOutsideChanges());
-        using (var agent = ProjectStore.Open(temp.Path))
+        Assert.True(model.WaitForStore());
+        WaitFor(() => temp.Store.ConnectionState == ConnectionState.Connected);
+        model.PollOutsideChanges();
+        Assert.True(model.WaitForStore());
+        var before = temp.Store.DataVersion();
+        using (var agent = temp.Server.Connect(listen: false))
         {
             agent.CreateTask(model.Lanes[1].Id, "Written by an agent", false);
         }
+        Assert.True(WaitFor(() => temp.Store.DataVersion() != before), "the server announces the change");
         model.IsDragging = true;
         Assert.False(model.PollOutsideChanges());
         model.IsDragging = false;
         Assert.True(model.PollOutsideChanges());
+        Assert.True(model.WaitForStore());
         Assert.Contains(model.Tasks, task => task.Title == "Written by an agent");
     }
 
@@ -239,36 +256,20 @@ public class ModelTests
         model.SelectedTaskId = model.Tasks[0].Id;
         var done = PaletteCommand.Available(model).Single(command => command.Id == "task-done");
         done.Run(model);
+        Assert.True(model.WaitForStore());
         Assert.Equal(TaskStatus.Done, model.Tasks.First(task => task.Id == model.SelectedTaskId || task.Title == "Dark mode for the blog").Status);
         PaletteCommand.Available(model).Single(command => command.Id == "tab-Modules").Run(model);
         Assert.Equal(ProjectTab.Modules, model.ProjectTab);
     }
 
-    [Fact]
-    public void BackupsKeepTheNewestFourteen()
+    private static bool WaitFor(Func<bool> condition, int seconds = 10)
     {
-        using var temp = new TempStore(seeded: true);
-        var settings = AppSettings.InMemory();
-        var model = temp.Model(settings);
-        var start = new DateTime(2026, 1, 1, 9, 0, 0);
-        try
+        var deadline = DateTime.UtcNow.AddSeconds(seconds);
+        while (DateTime.UtcNow < deadline)
         {
-            for (var day = 0; day < 16; day++)
-            {
-                Day.Now = () => start.AddDays(day);
-                Assert.True(Backups.RunIfDue(model));
-                Assert.False(Backups.RunIfDue(model));
-            }
-            var files = Directory.GetFiles(Backups.Folder(temp.Path), "*.json");
-            Assert.Equal(Backups.Kept, files.Length);
-            Assert.Contains(files, file => file.EndsWith("OpenBoard 2026-01-16T09-00-00.json"));
-            settings.Set(SettingKey.AutomaticBackups, false);
-            Day.Now = () => start.AddDays(40);
-            Assert.False(Backups.RunIfDue(model));
+            if (condition()) return true;
+            Thread.Sleep(20);
         }
-        finally
-        {
-            Day.Now = () => DateTime.Now;
-        }
+        return condition();
     }
 }

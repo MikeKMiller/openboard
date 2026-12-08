@@ -59,7 +59,6 @@ public sealed class MainWindow : Window
     private bool resettingProjectScroll;
     private readonly ResizeGrip sidebarGrip = new();
     private readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(1) };
-    private readonly DispatcherTimer backups = new() { Interval = TimeSpan.FromHours(1) };
     private bool renderQueued;
     private bool isPeeking;
     private bool hadDraft;
@@ -69,6 +68,17 @@ public sealed class MainWindow : Window
     private string? shownProjectId;
     private bool shownInspector;
     private SettingsWindow? settingsWindow;
+    /// <summary>Shown while the OpenBoard server can't be reached or refuses this PC's token.</summary>
+    private readonly InfoBar connectionBar = new()
+    {
+        Severity = InfoBarSeverity.Warning,
+        IsClosable = false,
+        IsOpen = false,
+        MaxWidth = 560,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Top,
+        Margin = new Thickness(0, 56, 0, 0),
+    };
 
     public MainWindow(AppModel model, Launch launch)
     {
@@ -111,14 +121,12 @@ public sealed class MainWindow : Window
         };
         poll.Tick += (_, _) => model.PollOutsideChanges();
         poll.Start();
-        backups.Tick += (_, _) => Backups.RunIfDue(model);
-        backups.Start();
-        if (!launch.IsTest) Backups.RunIfDue(model);
         Closed += (_, _) =>
         {
             SaveBounds();
             poll.Stop();
-            backups.Stop();
+            // Edits show before they reach the server; let the ones still on their way finish first.
+            model.FinishWrites();
             sidebarMotion.Stop();
             settingsWindow?.Close();
         };
@@ -232,6 +240,11 @@ public sealed class MainWindow : Window
 
         Grid.SetRow(body, 1);
         Root.Children.Add(body);
+        connectionBar.Id("connection-bar");
+        Grid.SetRowSpan(connectionBar, 2);
+        Canvas.SetZIndex(connectionBar, 99);
+        Root.Children.Add(connectionBar);
+        UpdateConnectionBar();
         Grid.SetRowSpan(Overlay, 2);
         Root.Children.Add(Overlay);
         Commands.RegisterShortcuts(Root, this);
@@ -425,6 +438,9 @@ public sealed class MainWindow : Window
                 return;
             case nameof(AppModel.SearchQuery):
                 return;
+            case nameof(AppModel.ConnectionState):
+                UpdateConnectionBar();
+                return;
             case nameof(AppModel.IsSidebarVisible):
                 UpdateSidebarLayout();
                 if (!projectView.IsFilterOpen) Commands.Fill(menuBar, this);
@@ -473,7 +489,7 @@ public sealed class MainWindow : Window
             AppIcon.Apply(this, Settings);
             return;
         }
-        if (key is SettingKey.LastProjectId or SettingKey.LastBackupAt or SettingKey.WindowBounds or SettingKey.SidebarWidth) return;
+        if (key is SettingKey.LastProjectId or SettingKey.WindowBounds or SettingKey.SidebarWidth) return;
         Invalidate();
     }
 
@@ -539,12 +555,35 @@ public sealed class MainWindow : Window
     }
 
     public void ShowAbout() => _ = presenter.Alert("About OpenBoard",
-        $"Version {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}\n\nA local project manager. Your data stays in\n{Model.StorePath}");
+        $"Version {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}\n\nYour projects are on your OpenBoard server at\n{Model.Store.Location}");
 
-    public void ShowAgentGuide() => _ = presenter.Alert("Agents and the openboard command",
-        "OpenBoard ships an openboard command next to the app. Agents read and change work items with it, or with its MCP server:\n\n" +
-        "claude mcp add openboard -- openboard mcp\n\nTurn on Settings › General › “Add openboard to PATH” to use it from any terminal. " +
-        "Every change shows in the app within a second, and each edit is kept in the work item's History.");
+    /// <summary>The server's address and what is wrong, while it can't be used. Edits made meanwhile fail
+    /// with their own message; the app reconnects by itself and reloads.</summary>
+    private void UpdateConnectionBar()
+    {
+        switch (Model.ConnectionState)
+        {
+            case ConnectionState.Unreachable:
+                connectionBar.Title = "Can\u2019t reach the OpenBoard server";
+                connectionBar.Message = $"Check that Pangolin is connected. Trying {Model.Store.Location} again\u2026";
+                connectionBar.IsOpen = true;
+                break;
+            case ConnectionState.Refused:
+                connectionBar.Title = "The OpenBoard server refused this PC";
+                connectionBar.Message = "Its token may have been revoked. Make a new one on the server and enter it in Settings \u203a Data.";
+                connectionBar.IsOpen = true;
+                break;
+            default:
+                connectionBar.IsOpen = false;
+                break;
+        }
+    }
+
+    public void ShowAgentGuide() => _ = presenter.Alert("Agents",
+        "Agents work on the same projects through your OpenBoard server's MCP endpoint. Make an agent token on the server " +
+        "(openboard-server token create \"Claude\" --scope agent), then:\n\n" +
+        "claude mcp add --transport http openboard https://mcp.example.com/mcp --header \"Authorization: Bearer <token>\"\n\n" +
+        "Agents can't delete; they archive. Every change shows here within a second, and each edit is kept in the work item's History, with the agent's name.");
 
     public Task<bool> Confirm(string title, string message, string confirm, bool destructive = true) =>
         presenter.Confirm(title, message, confirm, destructive);
