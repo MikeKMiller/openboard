@@ -306,13 +306,15 @@ public sealed partial class AppModel
     }
 
     /// <summary>Searches every project and hands the results to <paramref name="found"/> when the server
-    /// answers.</summary>
+    /// answers. When it can't, <paramref name="found"/> still gets an answer, with nothing found, so the
+    /// palette can show the commands that need no server.</summary>
     public void Search(string query, Action<SearchResults> found)
     {
         Background(store => store.Search(query, 40), found,
             error =>
             {
                 if (error.Kind != CoreErrorKind.Connection) ErrorMessage = error.UserMessage;
+                found(new SearchResults());
             });
     }
 }

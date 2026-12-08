@@ -382,6 +382,23 @@ public class ServerTests
     }
 
     [Fact]
+    public void SearchAnswersEvenWhenTheServerCant()
+    {
+        using var server = new TempServer();
+        using var relay = new TcpRelay(new Uri(server.Url));
+        using var store = ProjectStore.Connect(new ServerConnection(relay.Url, server.AppToken), listen: false);
+        store.CreateProject("Website");
+        var model = Models.On(store);
+        relay.Cut();
+        SearchResults? found = null;
+        model.Search("website", results => found = results);
+        Assert.True(model.WaitForStore());
+        Assert.NotNull(found);
+        Assert.Empty(found.Projects);
+        Assert.Null(model.ErrorMessage);
+    }
+
+    [Fact]
     public void BatchesKeepEachCallsOwnError()
     {
         using var server = new TempServer();
