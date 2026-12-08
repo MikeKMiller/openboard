@@ -121,6 +121,16 @@ impl Tokens {
     }
 }
 
+/// On a first start, when no token has ever been made, makes an app token named "First PC" and returns
+/// its secret, so the first device can connect without a console. Returns nothing once any token exists,
+/// revoked ones included, so revoking every token doesn't bring this back.
+pub fn first_token(tokens: &Tokens) -> Result<Option<String>, String> {
+    if !tokens.list()?.is_empty() {
+        return Ok(None);
+    }
+    tokens.create("First PC", Scope::App).map(|(_, secret)| Some(secret))
+}
+
 fn read(path: &Path) -> Result<TokenFile, String> {
     match std::fs::read_to_string(path) {
         Ok(text) => {
@@ -185,6 +195,18 @@ pub(crate) mod tests {
         assert_eq!(tokens.find(&secret), None);
         assert!(tokens.create("Desk PC", Scope::App).is_ok(), "a revoked name can be used again");
         assert_eq!(tokens.list().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn the_first_start_makes_one_token() {
+        let folder = temp_folder();
+        let tokens = Tokens::new(folder.join("tokens.json"));
+        let secret = first_token(&tokens).unwrap().expect("a token on the first start");
+        assert_eq!(tokens.find(&secret).unwrap().name, "First PC");
+        assert_eq!(first_token(&tokens).unwrap(), None, "only once");
+        tokens.revoke("First PC").unwrap();
+        assert_eq!(first_token(&tokens).unwrap(), None, "not again after revoking");
         let _ = std::fs::remove_dir_all(folder);
     }
 

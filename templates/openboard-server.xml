@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>OpenBoard</Name>
+  <Repository>ghcr.io/mikekmiller/openboard-server:latest</Repository>
+  <Registry>https://github.com/MikeKMiller/openboard/pkgs/container/openboard-server</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/MikeKMiller/openboard/issues</Support>
+  <Project>https://github.com/MikeKMiller/openboard</Project>
+  <ReadMe>https://github.com/MikeKMiller/openboard/blob/main/server/README.md</ReadMe>
+  <Overview>The server for OpenBoard, a project manager with Kanban boards, work items, labels, modules, and a change history on every item. Your projects live here, and the OpenBoard apps on your PCs show the same board, updating within a second when anything changes.
+
+Agents such as Claude work on the same projects through its MCP endpoint, each with its own token; they can create, change, archive, and restore work items but never delete, and every change they make is named in the item's history.
+
+Keep it inside your VPN: point a private Pangolin resource at the App API port. Publish only the MCP port, if agents outside your network need it.
+
+On the first start the server makes a token for your first PC and prints it in this app's log. Make more in the console: openboard-server token create "Laptop" (for agents add --scope agent). Backups are written to the data folder every day.</Overview>
+  <Category>Productivity: Tools:Utilities</Category>
+  <WebUI/>
+  <TemplateURL>https://raw.githubusercontent.com/MikeKMiller/openboard/main/templates/openboard-server.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/MikeKMiller/openboard/main/templates/openboard.png</Icon>
+  <ExtraParams/>
+  <PostArgs/>
+  <Requires>A Pangolin site (Newt) on your network to reach it from your devices.</Requires>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/openboard" Mode="rw" Description="Projects (OpenBoard.sqlite), tokens (tokens.json), and daily backups (backups/)." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/openboard</Config>
+  <Config Name="App API" Target="8410" Default="8410" Mode="tcp" Description="For the OpenBoard apps. Point a private Pangolin resource at this port; don't expose it to the internet." Type="Port" Display="always" Required="true" Mask="false">8410</Config>
+  <Config Name="MCP for agents" Target="8411" Default="8411" Mode="tcp" Description="MCP endpoint (/mcp) for agents with an agent token. The only part meant to be published, if agents outside your network need it." Type="Port" Display="always" Required="false" Mask="false">8411</Config>
+  <Config Name="MCP calls a minute" Target="OPENBOARD_MCP_RATE" Default="120" Mode="" Description="Most MCP calls each agent token may make in a minute." Type="Variable" Display="advanced" Required="false" Mask="false">120</Config>
+  <Config Name="Backups kept" Target="OPENBOARD_BACKUPS" Default="30" Mode="" Description="Daily backups to keep in the data folder's backups/ folder. 0 turns them off." Type="Variable" Display="advanced" Required="false" Mask="false">30</Config>
+</Container>

@@ -15,12 +15,13 @@ RUN cd server && cargo build --release --locked \
  && cd ../core && cargo build --release --locked --bin openboard \
  && strip /src/core/target/release/openboard
 
-# Distroless: glibc and certificates, no shell or package manager.
-FROM gcr.io/distroless/cc-debian12
+# Debian slim: a shell for Unraid's Console button (where tokens are made), on the same glibc the
+# binaries were built against.
+FROM debian:12-slim
 COPY --from=build /src/server/target/release/openboard-server /usr/local/bin/openboard-server
 COPY --from=build /src/core/target/release/openboard /usr/local/bin/openboard
-# Inside the container the server listens on every interface, so the Newt container on the same Docker
-# network can reach it. Publish no ports: Newt is the only way in.
+# Inside the container the server listens on every interface. On Unraid the template publishes 8410
+# (app API) and 8411 (MCP) on the server's address, where your Pangolin site (Newt) reaches them.
 ENV OPENBOARD_DATA=/data \
     OPENBOARD_API_ADDR=0.0.0.0:8410 \
     OPENBOARD_MCP_ADDR=0.0.0.0:8411 \

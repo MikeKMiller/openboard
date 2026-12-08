@@ -28,7 +28,7 @@ Status: in progress.
     points it at the server
   - phase 4: `openboard --server`
   - phases 5 and 6: assignees
-  - from phase 7: the Unraid template
+  - listing in Community Applications (submitted by the repository owner at ca.unraid.net)
 
 OpenBoard keeps everything in one SQLite file on one machine. This plan moves that file to a small
 **OpenBoard server**. The Windows apps, and later an Android app, become clients of its API. The
@@ -63,8 +63,8 @@ card.
   - **:8410, the app API.** Reachable only as a Pangolin **private** resource.
   - **:8411, MCP only.** Published as a Pangolin **public** resource. This port serves `/mcp` and
     nothing else, so even a Pangolin misconfiguration can't expose the app API through it.
-- Both listeners are reachable only by Newt. On Unraid they run in a container on a private Docker
-  network shared with the Newt container, with no ports published on the Unraid host (section 6).
+- On Unraid the two ports are published on the server's address, where your existing Pangolin site
+  (Newt) reaches them (section 6).
 
 ## 1. Server
 
@@ -155,15 +155,15 @@ returns the reply, which is what `openboard mcp` uses on stdio today. The server
 
 ### Pangolin setup
 
-- **Site:** the Newt container on Unraid, connected to your Pangolin.
+- **Site:** your existing Newt, which reaches the Unraid server's address.
 - **Private resource, the app API:**
-  - Target `openboard:8410` (the container's name on the shared Docker network).
+  - Target `<unraid-ip>:8410`.
   - Grant access to your user or a role, and run the Pangolin client on each Windows PC (and later
     the phone).
   - The apps then use the private address, for example `http://openboard.internal:8410`. WireGuard
     encrypts the traffic, so plain HTTP inside the tunnel is fine. HTTPS can be added if you prefer.
 - **Public resource, MCP:**
-  - `https://mcp.<domain>` to `openboard:8411`. Pangolin handles the certificate.
+  - `https://mcp.<domain>` to `<unraid-ip>:8411`. Pangolin handles the certificate.
   - Rules, in priority order:
     1. Path `/mcp`: **allow without Pangolin sign-in**. Agents can't do Pangolin's browser login,
        and the server checks their token instead.
@@ -281,20 +281,25 @@ in `AGENTS.md`, which gets updated.
 
 ## 6. Running the server on Unraid
 
-- **Containers,** both on one user-defined Docker network (for example `openboard-net`), set up
-  from Unraid's Docker tab with a template, or with the Compose Manager plugin:
-  - **`openboard`:** the `openboard-server` image.
-    - `/mnt/user/appdata/openboard` mounted at `/data`, with the store at
-      `/data/OpenBoard.sqlite`.
-    - **No ports published,** so nothing on your LAN or the internet reaches it except through Newt.
-    - `restart: unless-stopped`; logs show in Unraid's container log view.
-  - **`newt`:** Pangolin's Newt container, on the same network, connected to your Pangolin. Its
-    resources target `openboard:8410` and `openboard:8411`.
-- **The image:**
-  - The repo's CI builds it for `linux/amd64` and pushes it to the GitHub Container Registry as a
-    private package, since the repo is private.
-  - Unraid pulls it after a one-time `docker login ghcr.io`, using a token with package read access.
-  - Or build it on Unraid from the repo's `server/Dockerfile`.
+- **An Unraid app:** one container from the template `templates/openboard-server.xml`, with its icon
+  beside it and `ca_profile.xml` at the repository root for a Community Applications listing.
+  Installed from the Apps tab once listed; until then, from the Docker tab after fetching the
+  template once. Setup steps are in `server/README.md`.
+- **The image:** `ghcr.io/mikekmiller/openboard-server`, public (the repository is public), so
+  Unraid pulls it with no login. CI builds it for `linux/amd64` on every change to `main` and on
+  version tags. It is Debian slim, so the app's Console button opens a shell for token commands.
+- **Template settings:**
+  - `/data` on `/mnt/user/appdata/openboard`.
+  - Ports 8410 (app API) and 8411 (MCP) published on the Unraid server's address.
+  - Under advanced settings: MCP calls a minute and backups kept.
+- **Pangolin:** your existing Newt reaches the app at the Unraid server's address, so the
+  resources target `<unraid-ip>:8410` and `:8411`.
+  - The ports are open to the LAN, like any Unraid app's. Every request still needs a token.
+  - To keep the app off the LAN, put it on a custom Docker network shared with Newt and remove the
+    ports.
+- **First token:** on its first start the server makes an app token named "First PC" and prints it
+  once in the container's log (the app's Logs on Unraid), so the first PC connects without the
+  console.
 - **Resources:** about 10 MB of memory idle and a few hundred MB of disk at most. Keep `appdata` on
   the cache pool (SSD), as Unraid does by default. SQLite on the array works, but is slower.
 - **Backups:**
@@ -303,8 +308,8 @@ in `AGENTS.md`, which gets updated.
   - Unraid's Appdata Backup plugin then picks the folder up with the rest of `appdata`.
   - For a copy off the server, the rclone plugin can push `/data/backups` to your Google Drive.
   - Restoring is stopping the container and putting a copy back as `OpenBoard.sqlite`.
-- **Updates:** pull the new image and restart. The server runs its schema migrations at start, as
-  the app does now.
+- **Updates:** Check for Updates in the Docker tab, like any Unraid app. The server runs its schema
+  migrations at start.
   - Clients send their API version, and the server refuses one it doesn't support, with a clear
     message ("Update OpenBoard on this PC").
   - The API path carries a major version (`/api/v1`).
@@ -347,8 +352,8 @@ place, and Android is only a UI.
 
 ## Decisions to confirm
 
-1. **Host:** Unraid, with the `openboard` and Newt containers on a private Docker network and no
-   published ports.
+1. **Host (decided):** Unraid, as an Unraid app from its template, with ports 8410 and 8411 on the
+   server's address for your existing Newt.
 2. **Tokens:** one per device and one per agent, checked even inside Pangolin.
 3. **MCP:** public only at `/mcp` on its own port, with no delete tool; OAuth for claude.ai
    connectors left for later.
