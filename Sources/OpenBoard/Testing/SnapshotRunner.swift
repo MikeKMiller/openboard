@@ -320,6 +320,15 @@ enum SnapshotRunner {
     private static func checkSettingsWindowSearch(model: AppModel, settings: NSWindow, output: URL) async {
         let size = settings.contentRect(forFrameRect: settings.frame).size
         log("SETTINGS window \(Int(size.width)) x \(Int(size.height))")
+        if let split = views(in: settings.contentView, of: NSSplitView.self).first, let sidebar = split.arrangedSubviews.first {
+            let before = Int(sidebar.frame.width)
+            split.setPosition(320, ofDividerAt: 0)
+            try? await Task.sleep(for: .milliseconds(200))
+            let wider = Int(sidebar.frame.width)
+            split.setPosition(0, ofDividerAt: 0)
+            try? await Task.sleep(for: .milliseconds(200))
+            log("SETTINGS sidebar \(before) pt, dragged to 320 -> \(wider) pt, to 0 -> \(Int(sidebar.frame.width)) pt, collapsed \(split.isSubviewCollapsed(sidebar))")
+        }
         settings.setContentSize(NSSize(width: size.width, height: 400))
         settings.makeKeyAndOrderFront(nil)
         model.defaults.set(SettingsTab.general.rawValue, forKey: SettingKey.settingsTab)

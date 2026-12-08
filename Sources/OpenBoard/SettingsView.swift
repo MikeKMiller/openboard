@@ -22,15 +22,18 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView {
             sidebar
-                .navigationSplitViewColumnWidth(200)
                 .toolbar(removing: .sidebarToggle)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 200, max: 200)
         } detail: {
             ScrollViewReader { proxy in
                 pane
                     .navigationTitle(tab.title)
+                    // One surface under the title, like System Settings: no separate toolbar strip.
+                    .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                     .task(id: revealed) { await point(to: revealed, with: proxy) }
             }
         }
+        .background(FixedSidebar())
         .searchable(text: $query, placement: .sidebar, prompt: "Search")
         .searchFocused($isSearchFocused)
         .onSubmit(of: .search) { selection = results.first?.id }
