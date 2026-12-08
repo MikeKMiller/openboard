@@ -15,11 +15,19 @@ public sealed class TempStore : IDisposable
         if (seeded) SeedData.FillIfEmpty(Store);
     }
 
-    public AppModel Model(AppSettings? settings = null) => new(Store, settings ?? AppSettings.InMemory());
+    public AppModel Model(AppSettings? settings = null) => Models.On(Store, settings);
 
     public void Dispose()
     {
         Store.Dispose();
         Server.Dispose();
     }
+}
+
+public static class Models
+{
+    /// <summary>A model whose results come back only when the test waits (<see cref="AppModel.WaitForStore"/>),
+    /// on the test's thread, the way the window's thread gets them in the app.</summary>
+    public static AppModel On(ProjectStore store, AppSettings? settings = null) =>
+        new(store, settings ?? AppSettings.InMemory(), new QueuedContext());
 }

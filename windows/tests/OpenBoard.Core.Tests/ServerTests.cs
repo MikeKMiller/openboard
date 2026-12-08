@@ -15,7 +15,7 @@ public sealed class TempServer : IDisposable
     public string Url { get; }
     public string AppToken { get; }
     public string AgentToken { get; }
-    private readonly Process process;
+    private Process process;
     private readonly string binary;
 
     public static string? Binary()
@@ -37,12 +37,19 @@ public sealed class TempServer : IDisposable
         Directory.CreateDirectory(Folder);
         AppToken = Admin("token", "create", "Test PC");
         AgentToken = Admin("token", "create", "Claude", "--scope", "agent");
+        Url = $"http://{Start("127.0.0.1:0")}";
+    }
+
+    /// <summary>Starts the server on <paramref name="address"/> and returns the address it got.</summary>
+    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(process))]
+    private string Start(string address)
+    {
         // Port 0: the system picks a free port and the server prints it. Picking one here first could hand
         // the same port to two tests running at once.
-        var address = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bound = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         process = Process.Start(new ProcessStartInfo(binary)
         {
-            ArgumentList = { "--data", Folder, "--api", "127.0.0.1:0", "--mcp", "off", "--backups", "0", "serve" },
+            ArgumentList = { "--data", Folder, "--api", address, "--mcp", "off", "--backups", "0", "serve" },
             RedirectStandardError = true,
             UseShellExecute = false,
         })!;
@@ -51,12 +58,23 @@ public sealed class TempServer : IDisposable
             const string marker = "app API on ";
             if (line.Data is { } text && text.IndexOf(marker, StringComparison.Ordinal) is var at and >= 0)
             {
-                address.TrySetResult(text[(at + marker.Length)..].Trim());
+                bound.TrySetResult(text[(at + marker.Length)..].Trim());
             }
         };
         process.BeginErrorReadLine();
-        if (!address.Task.Wait(TimeSpan.FromSeconds(15))) throw new InvalidOperationException("openboard-server didn't start.");
-        Url = $"http://{address.Task.Result}";
+        if (!bound.Task.Wait(TimeSpan.FromSeconds(15))) throw new InvalidOperationException("openboard-server didn't start.");
+        return bound.Task.Result;
+    }
+
+    private void Stop()
+    {
+        try
+        {
+            process.Kill();
+            process.WaitForExit(5000);
+        }
+        catch (InvalidOperationException) { }
+        process.Dispose();
     }
 
     public ServerConnection Connection(string? token = null) => new(Url, token ?? AppToken);
@@ -87,13 +105,7 @@ public sealed class TempServer : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            process.Kill();
-            process.WaitForExit(5000);
-        }
-        catch (InvalidOperationException) { }
-        process.Dispose();
+        Stop();
         try { Directory.Delete(Folder, recursive: true); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -145,7 +157,7 @@ public class ServerTests
         using var server = new TempServer();
         using var store = server.Connect();
         SeedData.FillIfEmpty(store);
-        var model = new AppModel(store, AppSettings.InMemory());
+        var model = Models.On(store);
         Assert.NotEmpty(model.Projects);
         Assert.NotEmpty(model.Tasks);
         var project = model.Projects[0];
@@ -161,7 +173,7 @@ public class ServerTests
         using var mine = server.Connect();
         using var other = server.Connect(listen: false);
         mine.CreateProject("Website");
-        var model = new AppModel(mine, AppSettings.InMemory());
+        var model = Models.On(mine);
         Assert.True(WaitFor(() => mine.ConnectionState == ConnectionState.Connected), "the event stream connects");
         model.PollOutsideChanges();
 
@@ -182,7 +194,7 @@ public class ServerTests
         var todo = lanes.First(lane => lane.Status == TaskStatus.Todo);
         store.CreateTask(todo.Id, "Header", false);
         store.CreateTask(todo.Id, "Footer", false);
-        var model = new AppModel(store, AppSettings.InMemory());
+        var model = Models.On(store);
         model.Destination = Destination.Project(project.Id);
         Assert.True(model.WaitForStore());
         return (server, store, model, todo, lanes.First(lane => lane.Status == TaskStatus.Done));
@@ -258,7 +270,7 @@ public class ServerTests
         var first = store.CreateProject("Website");
         var second = store.CreateProject("Groceries");
         store.CreateTask(store.Lanes(second.Id).First(lane => lane.Status == TaskStatus.Todo).Id, "Milk", false);
-        var model = new AppModel(store, AppSettings.InMemory());
+        var model = Models.On(store);
         model.Destination = Destination.Project(first.Id);
         Assert.True(model.WaitForStore());
 
@@ -287,6 +299,86 @@ public class ServerTests
             Assert.True(model.WaitForStore());
             Assert.Contains(model.History(footer), change => change.Field == "created");
         }
+    }
+
+    [Fact]
+    public void TheSheetCanReuseItsDraftAtOnce()
+    {
+        var (server, store, model, todo, _) = BoardOnServer();
+        using (server)
+        using (store)
+        {
+            var draft = new TaskDraft { ProjectId = todo.ProjectId, LaneId = todo.Id, Title = "Sitemap", Notes = "xml" };
+            using (model.HoldStore())
+            {
+                Assert.True(model.Create(draft));
+                // Create More clears the sheet while the work is still queued.
+                draft.Title = "";
+                draft.Notes = "";
+            }
+            Assert.True(model.WaitForStore());
+            Assert.Null(model.ErrorMessage);
+            Assert.Equal("xml", store.Tasks(todo.ProjectId).Single(task => task.Title == "Sitemap").Notes);
+        }
+    }
+
+    [Fact]
+    public void ClosingFinishesEditsStillOnTheirWay()
+    {
+        var (server, store, model, _, _) = BoardOnServer();
+        using (server)
+        using (store)
+        {
+            var header = model.Tasks.Single(task => task.Title == "Header");
+            var hold = model.HoldStore();
+            model.Save(header with { Title = "Header v2" });
+            _ = Task.Run(() =>
+            {
+                Thread.Sleep(300);
+                hold.Dispose();
+            });
+            Assert.True(model.FinishWrites());
+            Assert.Equal("Header v2", store.Tasks(header.ProjectId).Single(task => task.Id == header.Id).Title);
+            Assert.True(model.WaitForStore());
+        }
+    }
+
+    [Fact]
+    public void AnEditThatFailedDuringAnOutageIsReplacedAfterReconnecting()
+    {
+        using var server = new TempServer();
+        using var relay = new TcpRelay(new Uri(server.Url));
+        using var store = ProjectStore.Connect(new ServerConnection(relay.Url, server.AppToken));
+        var project = store.CreateProject("Website");
+        var todo = store.Lanes(project.Id).First(lane => lane.Status == TaskStatus.Todo);
+        store.CreateTask(todo.Id, "Header", false);
+        var model = Models.On(store);
+        model.Destination = Destination.Project(project.Id);
+        Assert.True(WaitFor(() => store.ConnectionState == ConnectionState.Connected));
+        model.PollOutsideChanges();
+        Assert.True(model.WaitForStore());
+        var header = model.Tasks.Single();
+
+        // The network drops; the server keeps running, so its revision stays the same throughout.
+        relay.Cut();
+        model.Save(header with { Title = "Lost in the outage" });
+        Assert.True(model.WaitForStore());
+        Assert.NotNull(model.ErrorMessage);
+        Assert.Equal("Lost in the outage", model.Tasks.Single().Title);
+        Assert.True(WaitFor(() =>
+        {
+            model.PollOutsideChanges();
+            return model.ConnectionState == ConnectionState.Unreachable;
+        }));
+
+        relay.Resume();
+        Assert.True(WaitFor(() =>
+        {
+            model.PollOutsideChanges();
+            return model.ConnectionState == ConnectionState.Connected;
+        }, 20));
+        Assert.True(model.WaitForStore());
+        Assert.Equal("Header", model.Tasks.Single().Title);
     }
 
     [Fact]

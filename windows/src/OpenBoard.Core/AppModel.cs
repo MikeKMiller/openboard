@@ -108,13 +108,19 @@ public sealed partial class AppModel : INotifyPropertyChanged
 
     /// <summary>A model on <paramref name="store"/>, which must be an OpenBoard server: the app keeps no
     /// data of its own. The first load waits, so the window opens with its data.</summary>
-    public AppModel(ProjectStore store, AppSettings settings)
+    public AppModel(ProjectStore store, AppSettings settings) : this(store, settings, SynchronizationContext.Current)
+    {
+    }
+
+    /// <summary>Hands results back through <paramref name="context"/>: the window's thread in the app, a
+    /// <see cref="QueuedContext"/> in tests.</summary>
+    internal AppModel(ProjectStore store, AppSettings settings, SynchronizationContext? context)
     {
         if (!store.IsRemote) throw new ArgumentException("OpenBoard for Windows works only with an OpenBoard server.", nameof(store));
         Store = store;
         Settings = settings;
         worker = new StoreWorker();
-        ui = SynchronizationContext.Current;
+        ui = context;
         var initial = Attempt(() => LoadEverything(store));
         Projects = initial?.Projects ?? new List<Project>();
         var last = settings.String(SettingKey.LastProjectId);
@@ -350,8 +356,12 @@ public sealed partial class AppModel : INotifyPropertyChanged
         var state = Store.ConnectionState;
         if (state != ConnectionState)
         {
+            var reconnected = state == ConnectionState.Connected;
             ConnectionState = state;
             Changed(nameof(ConnectionState));
+            // Edits that failed while the server was out of reach still show; the server's state replaces
+            // them even if nothing changed there meanwhile (its revision would be the same).
+            if (reconnected) RequestRefresh();
         }
         long version;
         try { version = Store.DataVersion(); }
@@ -959,15 +969,16 @@ public sealed partial class AppModel : INotifyPropertyChanged
     public bool Create(TaskDraft draft)
     {
         if (draft.Title.Trim().Length == 0) return false;
+        // The sheet reuses its draft right away (Create More clears it), so the work takes a copy.
         var top = NewTasksGoOnTop;
+        var (laneId, title, notes, kind, priority, due, module) =
+            (draft.LaneId, draft.Title, draft.Notes, draft.Kind, draft.Priority, draft.DueDate, draft.ModuleId);
+        var labels = draft.LabelIds.ToList();
         return Write(store =>
         {
-            var created = store.CreateTask(draft.LaneId, draft.Title, top);
-            store.UpdateTask(created with
-            {
-                Notes = draft.Notes, Kind = draft.Kind, Priority = draft.Priority, DueDate = draft.DueDate, ModuleId = draft.ModuleId,
-            });
-            if (draft.LabelIds.Count > 0) store.SetTaskLabels(created.Id, draft.LabelIds);
+            var created = store.CreateTask(laneId, title, top);
+            store.UpdateTask(created with { Notes = notes, Kind = kind, Priority = priority, DueDate = due, ModuleId = module });
+            if (labels.Count > 0) store.SetTaskLabels(created.Id, labels);
         });
     }
 

@@ -10,6 +10,7 @@ internal sealed class StoreWorker
     private readonly object gate = new();
     private readonly Thread thread;
     private int outstanding;
+    private int queued;
 
     public StoreWorker()
     {
@@ -21,8 +22,25 @@ internal sealed class StoreWorker
 
     public void Enqueue(Action work)
     {
+        lock (gate) queued++;
         Hold();
         queue.Add(work);
+    }
+
+    /// <summary>Waits until every queued item has run, without waiting for results handed back to the
+    /// window's thread, so the window's thread can call it (when closing) without waiting on itself.</summary>
+    public bool WaitQueueEmpty(TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        lock (gate)
+        {
+            while (queued > 0)
+            {
+                var left = deadline - DateTime.UtcNow;
+                if (left <= TimeSpan.Zero || !Monitor.Wait(gate, left)) return queued == 0;
+            }
+            return true;
+        }
     }
 
     /// <summary>Counts work that runs elsewhere (a result handed back to the window's thread) as
@@ -89,6 +107,7 @@ internal sealed class StoreWorker
             }
             finally
             {
+                lock (gate) queued--;
                 Release();
             }
         }

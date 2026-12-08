@@ -125,6 +125,8 @@ public sealed class MainWindow : Window
         {
             SaveBounds();
             poll.Stop();
+            // Edits show before they reach the server; let the ones still on their way finish first.
+            model.FinishWrites();
             sidebarMotion.Stop();
             settingsWindow?.Close();
         };

@@ -323,7 +323,7 @@ public sealed class SettingsWindow : Window
             token, "");
 
         var test = Ui.Button("Test Connection", () => _ = TestConnection(address.Text)).Id("setting-server-test");
-        var reconnect = Ui.Button("Reconnect", Restart, accent: true).Id("setting-server-reconnect");
+        var reconnect = Ui.Button("Reconnect", () => Restart(Model), accent: true).Id("setting-server-reconnect");
         yield return Card("Connection", serverStatus ?? "Test a new address or token, then reconnect to use it.",
             Ui.Row(8, test, reconnect), "");
 
@@ -358,9 +358,11 @@ public sealed class SettingsWindow : Window
         Render();
     }
 
-    /// <summary>Starts OpenBoard again, which connects with the address and token now in Settings.</summary>
-    private static void Restart()
+    /// <summary>Starts OpenBoard again, which connects with the address and token now in Settings, after
+    /// the edits still on their way reach the server.</summary>
+    private static void Restart(AppModel model)
     {
+        model.FinishWrites();
         if (Environment.ProcessPath is { } path)
         {
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = false });

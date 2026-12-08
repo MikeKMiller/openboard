@@ -28,11 +28,41 @@ public sealed partial class AppModel
 
     private sealed record ProjectData(List<Lane> Lanes, List<TaskLabel> Labels, List<Module> Modules, List<TaskItem> Tasks);
 
-    private sealed record Snapshot(List<Project> Projects, Dictionary<string, List<Pin>> Pins, Dictionary<string, ProjectData> Data);
+    /// <summary>What a refresh loaded, and the server's revision from just before it started: changes up
+    /// to that revision are in it, later ones may not be.</summary>
+    private sealed record Snapshot(long Revision, List<Project> Projects, Dictionary<string, List<Pin>> Pins, Dictionary<string, ProjectData> Data);
 
     /// <summary>Waits until background store work is done. Tests call it after an action on a server;
     /// the app never does.</summary>
-    public bool WaitForStore(int seconds = 10) => worker.WaitIdle(TimeSpan.FromSeconds(seconds));
+    public bool WaitForStore(int seconds = 10)
+    {
+        if (ui is not QueuedContext queued) return worker.WaitIdle(TimeSpan.FromSeconds(seconds));
+        // Run the handed-back results on this thread as they arrive, until nothing is left anywhere.
+        var deadline = DateTime.UtcNow.AddSeconds(seconds);
+        while (DateTime.UtcNow < deadline)
+        {
+            queued.RunPending();
+            if (worker.WaitIdle(TimeSpan.FromMilliseconds(10)) && !queued.RunPending()) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Waits for edits still on their way to the server, so closing or reconnecting doesn't lose
+    /// them. Safe on the window's thread: it doesn't wait for results handed back to it.</summary>
+    public bool FinishWrites(int seconds = 10) => worker.WaitQueueEmpty(TimeSpan.FromSeconds(seconds));
+
+    /// <summary>For tests: holds the store thread until the result is disposed, so work queues up behind it.</summary>
+    internal IDisposable HoldStore()
+    {
+        var gate = new ManualResetEventSlim();
+        worker.Enqueue(() => gate.Wait());
+        return new Release(gate);
+    }
+
+    private sealed class Release(ManualResetEventSlim gate) : IDisposable
+    {
+        public void Dispose() => gate.Set();
+    }
 
     /// <summary>Runs <paramref name="work"/> on the store thread, then <paramref name="done"/> or
     /// <paramref name="failed"/> back on the window's thread.</summary>
@@ -92,6 +122,8 @@ public sealed partial class AppModel
     /// one batch.</summary>
     private static Snapshot LoadEverything(ProjectStore store)
     {
+        // Read first: a change that lands while loading has a later revision, so the next poll fetches it.
+        var revision = store.DataVersion();
         var projects = store.Projects(false);
         var batch = store.Batch();
         var loads = projects.Select(project => (
@@ -114,7 +146,7 @@ public sealed partial class AppModel
             if (Value(load.Pins) is { Count: > 0 } list) pins[load.Id] = list;
             data[load.Id] = new ProjectData(Value(load.Lanes), Value(load.Labels), Value(load.Modules), Value(load.Tasks));
         }
-        return new Snapshot(projects, pins, data);
+        return new Snapshot(revision, projects, pins, data);
     }
 
     /// <summary>Starts a refresh from the server, or asks the running one to go again when it ends.</summary>
@@ -157,8 +189,8 @@ public sealed partial class AppModel
             finally { applyingSnapshot = false; }
         }
         ShowPageFromCache();
-        // Revisions up to now are in what was just loaded, this app's own changes included.
-        seenDataVersion = Store.DataVersion();
+        // Only what the snapshot covers counts as seen; anything newer is fetched on the next poll.
+        seenDataVersion = snapshot.Revision;
     }
 
     /// <summary>The page's lanes, labels, modules, and work items from what the last refresh loaded.</summary>
