@@ -8,75 +8,73 @@ The design, and what is still to come, is in [`core/SERVER.md`](../core/SERVER.m
 - **MCP** (port 8411): `/mcp` for agents with an `agent` or `agent-read` token. It is the one part
   meant to be published, and it serves nothing else.
 
-## Run it on Unraid
+## Install on Unraid
 
-1. **Image.** CI publishes `ghcr.io/<owner>/openboard-server` (`.github/workflows/server.yml`).
-   - The repository is private, so the image is too. On Unraid, log in once with a GitHub token that
-     can read packages:
+OpenBoard is an Unraid app: one container, set up from its template
+([`templates/openboard-server.xml`](../templates/openboard-server.xml)). The image is public on
+GitHub's registry (`ghcr.io/mikekmiller/openboard-server`), so there is nothing to log in to.
+
+1. **Install.**
+   - **Apps tab** (once OpenBoard is listed in Community Applications): search for OpenBoard and
+     click Install.
+   - **Until then:** in Unraid's terminal, fetch the template once, then add it from the Docker tab:
 
      ```
-     docker login ghcr.io
+     wget -O /boot/config/plugins/dockerMan/templates-user/my-OpenBoard.xml \
+       https://raw.githubusercontent.com/MikeKMiller/openboard/main/templates/openboard-server.xml
      ```
 
-   - Or build it on Unraid from a checkout:
-
-     ```
-     docker build -f server/Dockerfile -t openboard-server .
-     ```
-
-2. **Network.** Make a private Docker network for OpenBoard and Newt:
-
-   ```
-   docker network create openboard-net
-   ```
-
-3. **Container** (Docker tab › Add Container, or Compose Manager):
-   - Name `openboard`, image as above, network `openboard-net`.
-   - Path `/data` → `/mnt/user/appdata/openboard`.
-   - **No ports.** Newt is the only way in.
-
-   ```yaml
-   services:
-     openboard:
-       image: ghcr.io/<owner>/openboard-server:latest
-       container_name: openboard
-       restart: unless-stopped
-       volumes:
-         - /mnt/user/appdata/openboard:/data
-       networks: [openboard-net]
-   networks:
-     openboard-net:
-       external: true
-   ```
-
-4. **Newt.** Run Pangolin's Newt container on `openboard-net` too (or connect your existing one to
-   it), so it reaches `openboard:8410` and `openboard:8411`.
-
-5. **Tokens.** Open the container's console (Docker tab › openboard › Console) and make one per
-   device and one per agent:
+     Docker tab › Add Container › Template: **OpenBoard**.
+2. **Settings.** The defaults work:
+   - **Data:** `/mnt/user/appdata/openboard` holds the projects, the tokens, and daily backups.
+   - **App API:** port 8410, for the OpenBoard apps.
+   - **MCP for agents:** port 8411.
+   - Under "Show more settings": MCP calls a minute (120) and backups kept (30).
+3. **First token.** Click Apply, then open the app's **Logs**. On its first start the server makes a
+   token named "First PC" and prints it there, once. Enter it in OpenBoard on your first PC.
+4. **More tokens.** Open the app's **Console** and make one per device and one per agent:
 
    ```
-   openboard-server token create "Desk PC"
    openboard-server token create "Laptop"
    openboard-server token create "Claude" --scope agent
    openboard-server token list
    openboard-server token revoke "Laptop"
    ```
 
-   - Each token is shown once. The server keeps only a hash, in `/data/tokens.json`.
-   - Changes made with a token show its name in the task's History.
+   - The server keeps only a hash of each token, in `tokens.json`.
+   - Changes made with a token show its name in the work item's History.
+
+Updates come like any Unraid app's: Docker tab › Check for Updates. The server applies its own data
+migrations when it starts.
 
 ## Pangolin
 
-- **App API, private.** Make a private resource for host `openboard`, port 8410, on the Newt site.
-  Give your user access, and run the Pangolin client on each PC.
-- **MCP, public.** Make an HTTP resource, for example `mcp.example.com`, targeting `openboard:8411`.
-  Then add rules, in this order:
+Your Pangolin site (Newt) on the network reaches the app at the Unraid server's address. In these
+examples the server is `192.168.1.10`.
+
+- **App API, private.** Make a private resource targeting `192.168.1.10:8410` on that site. Give
+  your user access, and run the Pangolin client on each PC. The apps then use that resource's address.
+- **MCP, public.** Make an HTTP resource, for example `mcp.example.com`, targeting
+  `192.168.1.10:8411`. Then add rules, in this order:
   1. Path `/mcp`: allow without Pangolin sign-in. Agents can't do Pangolin's browser login, and the
      server checks their token.
   2. Path `/*`: deny.
 - **Version.** Use Pangolin 1.22.0 or later. Earlier versions have a sign-in bypass through share
   links (CVE-2026-72001).
+- **Your network.** The two ports are open to your LAN, like any Unraid app's. Every request still
+  needs a token. To keep them off the LAN too, set the template's Network to a custom Docker network
+  that your Newt container is on, remove the two ports, and target `OpenBoard:8410` and
+  `OpenBoard:8411` instead.
+
+## Listing in Community Applications
+
+The repository holds what Community Applications needs: `ca_profile.xml` at the root, the template
+and its icon in `templates/`, and the MIT `LICENSE`. To list it:
+
+1. Go to [ca.unraid.net/submit/new](https://ca.unraid.net/submit/new) and sign in with your Unraid
+   account.
+2. Add the repository `https://github.com/MikeKMiller/openboard`.
+3. Run **Validate** and **Scan**, fix anything they report, then submit for review.
 
 ## Connect the Windows app
 

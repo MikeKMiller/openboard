@@ -180,8 +180,15 @@ fn serve(settings: &Settings) -> Result<(), String> {
             }
             None => None,
         };
-        if settings.tokens().list()?.iter().all(|token| token.revoked_at.is_some()) {
-            eprintln!("openboard-server: no tokens yet. Make one with: openboard-server token create \"Desk PC\"");
+        if let Some(secret) = tokens::first_token(&settings.tokens())? {
+            // Shown once, in the container's log (Unraid: the app's Logs), so the first PC can connect
+            // without a console. More tokens: openboard-server token create "Laptop".
+            eprintln!(
+                "openboard-server: made a token for your first PC, named \"First PC\". Enter it in OpenBoard \
+                 when it asks for the server. It won't be shown again:\n\n    {secret}\n\n\
+                 Make more in the container's console: openboard-server token create \"Laptop\" \
+                 (agents: --scope agent). Revoke with: openboard-server token revoke \"First PC\""
+            );
         }
 
         // Writes from other programs on the same file (the `openboard` command in the console).

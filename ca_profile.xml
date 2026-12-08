@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<CommunityApplications>
+  <Profile>OpenBoard: a project manager for one person, with native apps and a self-hosted server shared by your devices and agents.</Profile>
+  <Icon>https://raw.githubusercontent.com/MikeKMiller/openboard/main/templates/openboard.png</Icon>
+  <WebPage>https://github.com/MikeKMiller/openboard</WebPage>
+</CommunityApplications>

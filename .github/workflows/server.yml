@@ -1,6 +1,6 @@
 # The OpenBoard server: checks it on every push and pull request, and on main and on version tags
 # publishes its Docker image to the GitHub Container Registry (ghcr.io/<owner>/openboard-server), which
-# the Unraid container pulls. The image is private while the repository is.
+# the Unraid app (templates/openboard-server.xml) pulls. It is public, like the repository.
 name: Server
 
 on:
@@ -30,6 +30,9 @@ jobs:
       - name: Tests
         run: cargo test --locked
         working-directory: server
+      # The Unraid template and the Community Applications profile must stay valid XML.
+      - name: Unraid template
+        run: python3 -c "import sys, xml.dom.minidom as m; [m.parse(f) for f in sys.argv[1:]]" templates/openboard-server.xml ca_profile.xml
 
   image:
     needs: test
