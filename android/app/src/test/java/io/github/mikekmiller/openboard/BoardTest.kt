@@ -188,6 +188,20 @@ class BoardTest {
     }
 
     @Test
+    fun editsQueuedWhenTheBoardStopsStillReachTheServer() = runBlocking<Unit> {
+        val made = project()
+        val board = board().apply { start() }
+        val lane = until(board, "the lanes") { it.dataOf(made.id).lanes.isNotEmpty() }.dataOf(made.id).lanes.first()
+        board.add(lane, "Before")
+        val task = until(board, "the item") { it.dataOf(made.id).tasks.isNotEmpty() }.dataOf(made.id).tasks.single()
+        for (i in 1..10) board.edit(task.id) { it.copy(title = "Edit $i") }
+        board.stop() // Change Server right after editing
+        board.settle()
+        val saved = server.client().call("tasks", Api.args("project_id" to made.id), kotlinx.serialization.builtins.ListSerializer(TaskItem.serializer())).single()
+        assertEquals("Edit 10", saved.title)
+    }
+
+    @Test
     fun blankTitlesAreNotSaved() = runBlocking<Unit> {
         val made = project()
         val board = board().apply { start() }

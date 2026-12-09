@@ -87,11 +87,12 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
         refresh()
     }
 
+    /** Stops following the server. Edits already queued still go out: the worker finishes the queue and
+     *  then ends. Nothing new is queued after this. */
     fun stop() {
         events?.close()
         follow?.cancel()
         queue.close()
-        worker.cancel()
     }
 
     fun clearError() = _state.update { it.copy(error = null) }
@@ -104,10 +105,14 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
             val loaded = runCatching { loadEverything() }
             loaded.onSuccess { (projects, data) ->
                 // Edits made since this refresh began, or still on their way, would be undone by it.
-                if (pending.get() == 0 && edits.get() == startedAt) {
-                    seenRevision = revision
-                    _state.update { it.copy(projects = projects, data = data, loaded = true) }
+                // Checked inside the update: an edit lands by counting itself first and then changing
+                // the state, so either this sees its count or the update retries after its change.
+                var applied = false
+                _state.update {
+                    applied = pending.get() == 0 && edits.get() == startedAt
+                    if (applied) it.copy(projects = projects, data = data, loaded = true) else it
                 }
+                if (applied) seenRevision = revision
             }.onFailure { failure ->
                 val message = failure.message ?: "Couldn't load from the server."
                 val quiet = failure is ServerException && failure.kind == ServerException.Kind.Connection
