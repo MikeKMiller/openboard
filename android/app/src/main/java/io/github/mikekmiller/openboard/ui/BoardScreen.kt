@@ -75,7 +75,11 @@ fun BoardScreen(model: AppViewModel, session: Session, projectId: String) {
     val scope = rememberCoroutineScope()
     var adding by remember { mutableStateOf(false) }
     var filtering by remember { mutableStateOf(false) }
-    val filters = model.filters[projectId] ?: io.github.mikekmiller.openboard.Filters()
+    val saved = model.filters[projectId] ?: io.github.mikekmiller.openboard.Filters()
+    // Drop what was deleted since it was picked, or the board would filter on something no item has.
+    val filters = if (!state.loaded) saved else saved.within(
+        data.labels.mapTo(mutableSetOf()) { it.id }, data.modules.mapTo(mutableSetOf()) { it.id }, state.allAssignees.mapTo(mutableSetOf()) { it.id })
+    LaunchedEffect(filters) { if (filters != saved) { if (filters.count == 0) model.filters.remove(projectId) else model.filters[projectId] = filters } }
     LaunchedEffect(pager.currentPage) { page = pager.currentPage }
 
     Screen(

@@ -119,8 +119,8 @@ fun ArchivedProjectsScreen(model: AppViewModel, session: Session) {
     val board = session.board
     var archived by remember { mutableStateOf<List<Project>?>(null) }
     var deleting by remember { mutableStateOf<Project?>(null) }
-    // Reload whenever the projects change (a restore here, or another device).
-    LaunchedEffect(state.projects) {
+    // Reload after every refresh: a change here, or on another device, archived projects included.
+    LaunchedEffect(state.loads) {
         board.ask({ allProjects().filter { it.archived } }) { result -> result.onSuccess { archived = it } }
     }
     Screen(
@@ -164,7 +164,7 @@ fun ArchivedItemsScreen(model: AppViewModel, session: Session, projectId: String
     val board = session.board
     var items by remember { mutableStateOf<List<TaskItem>?>(null) }
     var deleting by remember { mutableStateOf<TaskItem?>(null) }
-    LaunchedEffect(state.dataOf(projectId).tasks) {
+    LaunchedEffect(state.loads) {
         board.ask({ archivedTasks(projectId) }) { result -> result.onSuccess { items = it } }
     }
     Screen(

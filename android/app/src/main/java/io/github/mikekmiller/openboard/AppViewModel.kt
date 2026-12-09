@@ -42,6 +42,13 @@ data class Filters(
             (module == null || task.moduleId == module) &&
             (assignees.isEmpty() || (task.assigneeId ?: UNASSIGNED) in assignees)
 
+    /** These filters without the labels, module, and assignees that no longer exist (deleted here or elsewhere). */
+    fun within(labels: Set<String>, modules: Set<String>, assignees: Set<String>) = copy(
+        labels = this.labels.filterTo(mutableSetOf()) { it in labels },
+        module = module?.takeIf { it in modules },
+        assignees = this.assignees.filterTo(mutableSetOf()) { it == UNASSIGNED || it in assignees },
+    )
+
     companion object {
         const val UNASSIGNED = ""
     }

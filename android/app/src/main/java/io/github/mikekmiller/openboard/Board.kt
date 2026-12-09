@@ -28,6 +28,8 @@ data class BoardState(
     val error: String? = null,
     /** Every person and agent, archived ones too, so old items still show who did them. */
     val allAssignees: List<Assignee> = emptyList(),
+    /** Counts the refreshes applied, so screens that load more (archived lists) load again after each. */
+    val loads: Int = 0,
 ) {
     /** The people and agents work can be assigned to now: people first, then agents. */
     val assignees: List<Assignee> get() = allAssignees.filter { !it.archived }.sortedBy { it.kind }
@@ -121,7 +123,7 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
                 var applied = false
                 _state.update {
                     applied = pending.get() == 0 && edits.get() == startedAt
-                    if (applied) it.copy(projects = projects, data = data, allAssignees = assignees, loaded = true) else it
+                    if (applied) it.copy(projects = projects, data = data, allAssignees = assignees, loaded = true, loads = it.loads + 1) else it
                 }
                 if (applied) seenRevision = revision
             }.onFailure { failure ->
