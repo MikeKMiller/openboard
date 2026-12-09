@@ -16,6 +16,36 @@ public enum PinKind { Task, Cycle, Module }
 
 public enum ImportMode { Replace, Merge }
 
+public enum AssigneeKind { Person, Agent }
+
+/// <summary>A person or agent work items are assigned to. A name, not an account; shared by every project.</summary>
+public sealed record Assignee
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public AssigneeKind Kind { get; set; }
+    public string Color { get; set; } = "";
+    /// <summary>An emoji, or empty: a person then shows initials and an agent a robot.</summary>
+    public string Icon { get; set; } = "";
+    public bool Archived { get; set; }
+    public long SortOrder { get; set; }
+
+    /// <summary>One or two letters for an avatar without an emoji.</summary>
+    public string Initials
+    {
+        get
+        {
+            var words = Name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return words.Length switch
+            {
+                0 => "?",
+                1 => words[0][..Math.Min(1, words[0].Length)].ToUpperInvariant(),
+                _ => (words[0][..1] + words[^1][..1]).ToUpperInvariant(),
+            };
+        }
+    }
+}
+
 public sealed record Project
 {
     public string Id { get; set; } = "";
@@ -100,6 +130,8 @@ public sealed record TaskItem
     public string? CycleId { get; set; }
     public string? ModuleId { get; set; }
     public long? ArchivedAt { get; set; }
+    /// <summary>Who is doing it. Changes only through set_task_assignee; update_task keeps it.</summary>
+    public string? AssigneeId { get; set; }
 
     public bool Same(TaskItem? other) => other is not null && Json.Same(this, other);
 }

@@ -30,7 +30,7 @@ public sealed partial class AppModel
 
     /// <summary>What a refresh loaded, and the server's revision from just before it started: changes up
     /// to that revision are in it, later ones may not be.</summary>
-    private sealed record Snapshot(long Revision, List<Project> Projects, Dictionary<string, List<Pin>> Pins, Dictionary<string, ProjectData> Data);
+    private sealed record Snapshot(long Revision, List<Project> Projects, Dictionary<string, List<Pin>> Pins, Dictionary<string, ProjectData> Data, List<Assignee> Assignees);
 
     /// <summary>Waits until background store work is done. Tests call it after an action on a server;
     /// the app never does.</summary>
@@ -126,6 +126,7 @@ public sealed partial class AppModel
         var revision = store.DataVersion();
         var projects = store.Projects(false);
         var batch = store.Batch();
+        var assignees = batch.Assignees(true);
         var loads = projects.Select(project => (
             project.Id,
             Pins: batch.Pins(project.Id),
@@ -146,7 +147,7 @@ public sealed partial class AppModel
             if (Value(load.Pins) is { Count: > 0 } list) pins[load.Id] = list;
             data[load.Id] = new ProjectData(Value(load.Lanes), Value(load.Labels), Value(load.Modules), Value(load.Tasks));
         }
-        return new Snapshot(revision, projects, pins, data);
+        return new Snapshot(revision, projects, pins, data, Value(assignees));
     }
 
     /// <summary>Starts a refresh from the server, or asks the running one to go again when it ends.</summary>
@@ -181,6 +182,8 @@ public sealed partial class AppModel
         Changed(nameof(Projects));
         pinsByProject = snapshot.Pins;
         cache = snapshot.Data;
+        AllAssignees = snapshot.Assignees;
+        Changed(nameof(AllAssignees));
         historyCache.Clear();
         if (destination.ProjectId is { } id && Projects.All(project => project.Id != id))
         {
@@ -234,6 +237,17 @@ public sealed partial class AppModel
     {
         if (cache.TryGetValue(projectId, out var data)) cache[projectId] = data with { Labels = change(data.Labels).ToList() };
         if (destination.ProjectId == projectId) Labels = change(Labels).ToList();
+    }
+
+    /// <summary>Open work items assigned to <paramref name="assignee"/>, across every project.</summary>
+    public int OpenCountFor(Assignee assignee) =>
+        cache.Values.Sum(data => data.Tasks.Count(task => task.AssigneeId == assignee.Id && task.Status != TaskStatus.Done));
+
+    /// <summary>Puts a people change the server has accepted into what the window shows.</summary>
+    private void ChangeAssigneesLocally(Func<IEnumerable<Assignee>, IEnumerable<Assignee>> change)
+    {
+        AllAssignees = change(AllAssignees).OrderBy(item => item.SortOrder).ToList();
+        Changed(nameof(AllAssignees));
     }
 
     /// <summary>Shows a work item in its new lane and place before the server has it.</summary>

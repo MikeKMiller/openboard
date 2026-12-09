@@ -44,12 +44,14 @@ token, and every change records who made it.
   lane makes room; keyboard shortcuts move it a lane or mark it done.
 - **Work items** with ids like `WEB-12`, four types, five priorities, colored labels, due dates,
   modules, and Markdown notes.
+- **Assignees**: give a work item to a person or an agent. Nobody signs in; they're names with a
+  color and an avatar on the card, and an agent's token can act as its own assignee ("me").
 - **History** on every work item: each change, what it was and what it became, when, and which
   device or agent made it.
 - **Projects as spaces.** The sidebar shows one project at a time: Overview, Board, Modules, and
   Labels, then pins and folding sections. Each project has its own theme and icon.
 - **Home**: what's overdue, due this week, and in progress across every project.
-- **Search** across every project (titles, ids, notes, labels, modules), plus a command bar.
+- **Search** across every project (titles, ids, notes, labels, modules, assignees), plus a command bar.
 - **Archive** work items: off the board and out of search, history kept, back in a click.
 - **Your data**: import and export everything or one project as JSON; the server keeps 30 daily
   backups.

@@ -578,6 +578,16 @@ public sealed class MainWindow : Window
         settingsWindow.Activate();
     }
 
+    /// <summary>Task › Assign To… (Ctrl+Shift+A): opens the task panel's assignee menu.</summary>
+    public void OpenAssigneeMenu() => taskPanel.OpenAssigneeMenu();
+
+    /// <summary>Opens Settings › People, where people and agents are added and changed.</summary>
+    public void OpenPeople()
+    {
+        Settings.Set(SettingKey.SettingsTab, SettingsTab.People);
+        OpenSettings();
+    }
+
     /// <summary>Help › Check for Updates: checks now and opens Settings › General, where the result shows.</summary>
     public void CheckForUpdates()
     {

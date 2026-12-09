@@ -26,13 +26,16 @@ Status: in progress.
   `set_assignee_order`, `set_task_assignee`), the agent tools and command (`assignee` on
   `create_task`, `update_task`, `list_tasks`, `search_tasks`; `list_assignees`; `--assignee`,
   `--no-assignee`, `openboard assignees`), and `token create … --as <name>` on the server.
+- **Phase 6 in the Windows app:** avatars on cards and List rows, the task panel's Assignee menu,
+  Filters › Assignee, Settings › People, and Task › Assign To… (Ctrl+Shift+A).
 - **Not built yet:**
   - the rest of phase 3:
     - editing turned off while the server is out of reach
     - rarer actions still wait for one round trip: creating or renaming projects, lanes, labels,
       and modules, import, export
   - the rest of phase 5: the "working now" dot (recording when each token was last used)
-  - phase 6: assignees in the Windows app; also in the Android app
+  - the rest of phase 6: Group by Assignee and swimlanes, the sidebar People section; assignees in the
+    Android app
   - listing in Community Applications (submitted by the repository owner at ca.unraid.net)
 
 OpenBoard keeps everything in one SQLite file on one machine. This plan moves that file to a small

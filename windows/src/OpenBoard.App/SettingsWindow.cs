@@ -88,6 +88,14 @@ public sealed class SettingsWindow : Window
 
     private void OnSettingChanged(string key)
     {
+        if (key == SettingKey.SettingsTab)
+        {
+            var wanted = Settings.Choice(SettingKey.SettingsTab, SettingsTab.General);
+            if ((navigation.SelectedItem as NavigationViewItem)?.Tag is SettingsTab shown && shown != wanted)
+            {
+                navigation.SelectedItem = navigation.MenuItems.OfType<NavigationViewItem>().First(item => (SettingsTab)item.Tag == wanted);
+            }
+        }
         if (key == SettingKey.Appearance) root.RequestedTheme = shell.Root.RequestedTheme;
         if (key is SettingKey.AppIcon or SettingKey.AppIconLook) AppIcon.Apply(this, Settings);
     }
@@ -121,6 +129,7 @@ public sealed class SettingsWindow : Window
             SettingsTab.Appearance => Appearance(),
             SettingsTab.Sidebar => SidebarPage(),
             SettingsTab.Board => Board(),
+            SettingsTab.People => People(),
             SettingsTab.Data => Data(),
             _ => IconPage(),
         })
@@ -307,6 +316,99 @@ public sealed class SettingsWindow : Window
     /// <summary>The OpenBoard server, which holds every project (<c>server/README.md</c>): its address,
     /// this PC's token, a connection test, and a restart to reconnect after changing them. Then import
     /// and export of the JSON file format.</summary>
+    /// <summary>Settings › People: the people and agents work is assigned to. Names, not accounts.</summary>
+    private IEnumerable<FrameworkElement> People()
+    {
+        yield return Footnote("Work items can be assigned to people and agents. Nobody signs in: these are names, " +
+            "shared by every project. An agent's token can act as one: openboard-server token create \"Claude\" --scope agent --as Claude.");
+        var name = new TextBox { PlaceholderText = "Name", Width = 220 }.Id("people-new-name");
+        var kind = new ComboBox { Width = 120 }.Id("people-new-kind");
+        kind.Items.Add(new ComboBoxItem { Content = "Person", Tag = AssigneeKind.Person });
+        kind.Items.Add(new ComboBoxItem { Content = "Agent", Tag = AssigneeKind.Agent });
+        kind.SelectedIndex = 0;
+        void Add()
+        {
+            if (name.Text.Trim() is not { Length: > 0 } text) return;
+            var chosen = (kind.SelectedItem as ComboBoxItem)?.Tag is AssigneeKind value ? value : AssigneeKind.Person;
+            if (Model.CreateAssignee(text, chosen) is not null) Render();
+        }
+        name.KeyDown += (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Enter) return;
+            e.Handled = true;
+            Add();
+        };
+        yield return Card("Add someone", null, Ui.Row(8, name, kind, Ui.Button("Add", Add, accent: true).Id("people-add")), "\uE8FA");
+
+        var all = Model.AllAssignees.ToList();
+        yield return Heading(all.Count == 0 ? "No one yet" : "People and agents");
+        for (var index = 0; index < all.Count; index++)
+        {
+            var assignee = all[index];
+            var open = Model.OpenCountFor(assignee);
+            var rename = new TextBox { Text = assignee.Name, Width = 180 }.Id($"people-name-{index}");
+            rename.LostFocus += (_, _) =>
+            {
+                var text = rename.Text.Trim();
+                if (text.Length > 0 && text != assignee.Name) Model.UpdateAssignee(assignee with { Name = text });
+            };
+            var color = new ComboBox { Width = 110 }.Id($"people-color-{index}");
+            foreach (var token in Palette.Tokens)
+            {
+                var item = new ComboBoxItem { Content = Ui.Row(6, Ui.Dot(Ui.Token(token), 10), Ui.Text(char.ToUpperInvariant(token[0]) + token[1..], 13)), Tag = token };
+                color.Items.Add(item);
+                if (token == assignee.Color) color.SelectedItem = item;
+            }
+            color.SelectionChanged += (_, _) =>
+            {
+                if ((color.SelectedItem as ComboBoxItem)?.Tag is string token && token != assignee.Color) Model.UpdateAssignee(assignee with { Color = token });
+            };
+            var emoji = new TextBox { Text = assignee.Icon, PlaceholderText = "Emoji", Width = 70, MaxLength = 8 }.Id($"people-icon-{index}");
+            emoji.LostFocus += (_, _) =>
+            {
+                if (emoji.Text.Trim() != assignee.Icon) Model.UpdateAssignee(assignee with { Icon = emoji.Text.Trim() });
+            };
+            var kindBox = new ComboBox { Width = 100 }.Id($"people-kind-{index}");
+            kindBox.Items.Add(new ComboBoxItem { Content = "Person", Tag = AssigneeKind.Person });
+            kindBox.Items.Add(new ComboBoxItem { Content = "Agent", Tag = AssigneeKind.Agent });
+            kindBox.SelectedIndex = assignee.Kind == AssigneeKind.Agent ? 1 : 0;
+            kindBox.SelectionChanged += (_, _) =>
+            {
+                if ((kindBox.SelectedItem as ComboBoxItem)?.Tag is AssigneeKind value && value != assignee.Kind) Model.UpdateAssignee(assignee with { Kind = value });
+            };
+            var up = Ui.IconButton("\uE70E", "Move up", () => { Model.MoveAssignee(assignee, -1); Render(); }, 12).Id($"people-up-{index}");
+            var down = Ui.IconButton("\uE70D", "Move down", () => { Model.MoveAssignee(assignee, 1); Render(); }, 12).Id($"people-down-{index}");
+            up.IsEnabled = index > 0;
+            down.IsEnabled = index < all.Count - 1;
+            var archive = Ui.Button(assignee.Archived ? "Restore" : "Archive", () =>
+            {
+                Model.UpdateAssignee(assignee with { Archived = !assignee.Archived });
+                Render();
+            }).Id($"people-archive-{index}");
+            var delete = Ui.IconButton("\uE74D", "Delete", () => _ = ConfirmDelete(assignee, open), 12).Id($"people-delete-{index}");
+            var controls = Ui.Row(8, rename, kindBox, color, emoji, up, down, archive, delete);
+            var description = (assignee.Archived ? "Archived. " : "") + (open == 1 ? "1 open item" : $"{open} open items");
+            var card = Card(assignee.Name, description, controls, null, stacked: true);
+            yield return Ui.Columns("auto,*", Parts.Avatar(assignee, 28).Margin(0, 0, 12, 0), card);
+        }
+    }
+
+    private async Task ConfirmDelete(Assignee assignee, int open)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = $"Delete {assignee.Name}?",
+            Content = open > 0 ? $"Their {open} open work items become unassigned. Archive keeps them assigned instead." : "This can't be undone.",
+            PrimaryButtonText = "Delete",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = root.XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        Model.DeleteAssignee(assignee);
+        Render();
+    }
+
     private IEnumerable<FrameworkElement> Data()
     {
         yield return Card("OpenBoard server", $"Connected to {Model.Store.Location}. Your projects are kept there, " +

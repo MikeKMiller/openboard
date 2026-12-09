@@ -351,7 +351,8 @@ public sealed class BoardView
             }
             column.Children.Add(title);
         }
-        if (showsPriority || showsDue || showsLabels || showsModule)
+        var assignee = Model.AssigneeOf(task);
+        if (showsPriority || showsDue || showsLabels || showsModule || assignee is not null)
         {
             var chips = new FlowPanel { Spacing = 4 };
             if (showsPriority) chips.Children.Add(Parts.Chip(Parts.PriorityIcon(task.Priority, 11), task.Priority.Title()));
@@ -368,7 +369,24 @@ public sealed class BoardView
             }
             if (showsModule && module is not null) chips.Children.Add(Parts.Chip(Ui.Icon("", 11, Ui.TextSecondary), module.Name, tip: $"Module: {module.Name}"));
             if (showsDue && task.DueDate is { } due) chips.Children.Add(Parts.DueChip(due, isDone));
-            column.Children.Add(chips);
+            if (assignee is null)
+            {
+                column.Children.Add(chips);
+            }
+            else
+            {
+                // Who is on it, at the end of the row; larger while it's In Progress, so "who is working on
+                // what now" reads from across the board.
+                var avatar = Parts.Avatar(assignee, task.Status == TaskStatus.Doing ? 24 : 20);
+                avatar.VerticalAlignment = VerticalAlignment.Bottom;
+                var row = new Grid { ColumnSpacing = 6 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.Children.Add(chips);
+                Grid.SetColumn(avatar, 1);
+                row.Children.Add(avatar);
+                column.Children.Add(row);
+            }
         }
 
         var style = Settings.Choice(SettingKey.CardStyle, CardStyle.Glass);

@@ -101,6 +101,12 @@ public sealed partial class AppModel : INotifyPropertyChanged
     public IReadOnlyList<TaskLabel> Labels { get; private set; } = Array.Empty<TaskLabel>();
     public IReadOnlyList<Module> Modules { get; private set; } = Array.Empty<Module>();
     public IReadOnlyList<TaskItem> Tasks { get; private set; } = Array.Empty<TaskItem>();
+    /// <summary>Every person and agent, archived ones too, so old items still show who did them.</summary>
+    public IReadOnlyList<Assignee> AllAssignees { get; private set; } = Array.Empty<Assignee>();
+    /// <summary>The people and agents work can be assigned to now, in menu order.</summary>
+    public IEnumerable<Assignee> Assignees => AllAssignees.Where(assignee => !assignee.Archived);
+    public Assignee? AssigneeOf(TaskItem task) =>
+        task.AssigneeId is { } id ? AllAssignees.FirstOrDefault(assignee => assignee.Id == id) : null;
     private Dictionary<string, List<TaskItem>> tasksByLane = new();
     private Dictionary<string, List<Pin>> pinsByProject = new();
     private string? lastSpaceId;
@@ -390,6 +396,10 @@ public sealed partial class AppModel : INotifyPropertyChanged
     public HashSet<TaskKind> KindFilter { get => kindFilter; set { kindFilter = value; FiltersChanged(); } }
     private string? moduleFilter;
     public string? ModuleFilter { get => moduleFilter; set { moduleFilter = value; FiltersChanged(); } }
+    /// <summary>Assignee ids to show; <see cref="Unassigned"/> stands for items without one.</summary>
+    private HashSet<string> assigneeFilter = new();
+    public HashSet<string> AssigneeFilter { get => assigneeFilter; set { assigneeFilter = value; FiltersChanged(); } }
+    public const string Unassigned = "";
 
     private void FiltersChanged()
     {
@@ -397,7 +407,7 @@ public sealed partial class AppModel : INotifyPropertyChanged
         Changed("Filters");
     }
 
-    public bool HasActiveFilters => PriorityFilter.Count > 0 || LabelFilter.Count > 0 || KindFilter.Count > 0 || ModuleFilter is not null;
+    public bool HasActiveFilters => PriorityFilter.Count > 0 || LabelFilter.Count > 0 || KindFilter.Count > 0 || ModuleFilter is not null || AssigneeFilter.Count > 0;
 
     public void ClearFilters()
     {
@@ -405,6 +415,7 @@ public sealed partial class AppModel : INotifyPropertyChanged
         labelFilter = new();
         kindFilter = new();
         moduleFilter = null;
+        assigneeFilter = new();
         FiltersChanged();
     }
 
@@ -414,6 +425,7 @@ public sealed partial class AppModel : INotifyPropertyChanged
         if (LabelFilter.Count > 0 && !task.LabelIds.Any(LabelFilter.Contains)) return false;
         if (KindFilter.Count > 0 && !KindFilter.Contains(task.Kind)) return false;
         if (ModuleFilter is { } module && task.ModuleId != module) return false;
+        if (AssigneeFilter.Count > 0 && !AssigneeFilter.Contains(task.AssigneeId ?? Unassigned)) return false;
         return true;
     }
 
@@ -873,6 +885,64 @@ public sealed partial class AppModel : INotifyPropertyChanged
             ChangeLabelsLocally(label.ProjectId, labels => labels.Where(item => item.Id != label.Id));
         }
         ReloadTasks();
+    }
+
+    /// <summary>Assigns the work item to someone, or no one with null; shows at once and sends after.</summary>
+    public void SetAssignee(TaskItem task, string? assigneeId)
+    {
+        if (task.AssigneeId == assigneeId) return;
+        if (Tasks.ToList().FindIndex(item => item.Id == task.Id) is var at and >= 0)
+        {
+            ReplaceLocally(Tasks[at] with { AssigneeId = assigneeId }, at);
+        }
+        Write(store => store.SetTaskAssignee(task.Id, assigneeId));
+        ReloadTasks();
+    }
+
+    // People changes wait for the server's answer, then show at once, like labels.
+    public Assignee? CreateAssignee(string name, AssigneeKind kind, string color = "")
+    {
+        var created = Attempt(() => Store.CreateAssignee(name, kind, color));
+        if (created is not null) ChangeAssigneesLocally(list => list.Append(created));
+        return created;
+    }
+
+    public void UpdateAssignee(Assignee assignee)
+    {
+        if (Attempt(() => Store.UpdateAssignee(assignee)) is { } saved)
+        {
+            ChangeAssigneesLocally(list => list.Select(item => item.Id == saved.Id ? saved : item));
+        }
+        ReloadTasks();
+    }
+
+    /// <summary>Deletes a person or agent; their items become unassigned.</summary>
+    public void DeleteAssignee(Assignee assignee)
+    {
+        if (Attempt(() => Store.DeleteAssignee(assignee.Id)))
+        {
+            ChangeAssigneesLocally(list => list.Where(item => item.Id != assignee.Id));
+            var tasks = Tasks.Select(task => task.AssigneeId == assignee.Id ? task with { AssigneeId = null } : task).ToList();
+            Tasks = tasks;
+            KeepPageInCache();
+            assigneeFilter.Remove(assignee.Id);
+        }
+        RequestRefresh();
+        ReloadTasks();
+    }
+
+    public void MoveAssignee(Assignee assignee, int offset)
+    {
+        var list = AllAssignees.ToList();
+        var at = list.FindIndex(item => item.Id == assignee.Id);
+        var to = at + offset;
+        if (at < 0 || to < 0 || to >= list.Count) return;
+        (list[at], list[to]) = (list[to], list[at]);
+        var ordered = list.Select((item, index) => item with { SortOrder = index }).ToList();
+        if (Attempt(() => Store.SetAssigneeOrder(ordered.Select(item => item.Id))))
+        {
+            ChangeAssigneesLocally(_ => ordered);
+        }
     }
 
     public void ToggleLabel(TaskLabel label, TaskItem task)

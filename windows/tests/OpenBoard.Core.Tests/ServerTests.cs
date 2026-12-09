@@ -427,6 +427,53 @@ public class ServerTests
     }
 
     [Fact]
+    public void AssigningShowsAtOnceAndSavingKeepsTheAssignee()
+    {
+        var (server, store, model, _, _) = BoardOnServer();
+        using (server)
+        using (store)
+        {
+            var dana = model.CreateAssignee("Dana", AssigneeKind.Person);
+            var claude = model.CreateAssignee("Claude", AssigneeKind.Agent);
+            Assert.NotNull(dana);
+            Assert.NotNull(claude);
+            Assert.Equal(new[] { "Dana", "Claude" }, model.Assignees.Select(item => item.Name));
+            Assert.Equal("D", dana!.Initials);
+
+            var header = model.Tasks.Single(task => task.Title == "Header");
+            model.SetAssignee(header, dana.Id);
+            Assert.Equal(dana.Id, model.Tasks.Single(task => task.Id == header.Id).AssigneeId);
+            Assert.Equal("Dana", model.AssigneeOf(model.Tasks.Single(task => task.Id == header.Id))?.Name);
+
+            // Saving other fields sends the whole item; the assignee stays.
+            model.Save(model.Tasks.Single(task => task.Id == header.Id) with { Priority = Priority.High });
+            Assert.True(model.WaitForStore());
+            var saved = store.Tasks(header.ProjectId).Single(task => task.Id == header.Id);
+            Assert.Equal(dana.Id, saved.AssigneeId);
+            Assert.Equal(Priority.High, saved.Priority);
+            Assert.Contains(store.TaskHistory(header.Id), change => change.Field == "assignee" && change.NewValue == "Dana");
+
+            model.AssigneeFilter = new HashSet<string> { AppModel.Unassigned };
+            Assert.DoesNotContain(model.Tasks.Where(model.MatchesFilters), task => task.Id == header.Id);
+            model.AssigneeFilter = new HashSet<string> { dana.Id };
+            Assert.Single(model.Tasks, model.MatchesFilters);
+            model.ClearFilters();
+
+            model.MoveAssignee(claude!, -1);
+            Assert.Equal(new[] { "Claude", "Dana" }, model.Assignees.Select(item => item.Name));
+            model.UpdateAssignee(dana with { Archived = true });
+            Assert.Equal(new[] { "Claude" }, model.Assignees.Select(item => item.Name));
+            Assert.Equal("Dana", model.AssigneeOf(model.Tasks.Single(task => task.Id == header.Id))?.Name);
+
+            model.DeleteAssignee(dana);
+            Assert.Null(model.Tasks.Single(task => task.Id == header.Id).AssigneeId);
+            Assert.True(model.WaitForStore());
+            Assert.Null(store.Tasks(header.ProjectId).Single(task => task.Id == header.Id).AssigneeId);
+            Assert.Equal(new[] { "Claude" }, store.Assignees(true).Select(item => item.Name));
+        }
+    }
+
+    [Fact]
     public void BatchesKeepEachCallsOwnError()
     {
         using var server = new TempServer();
