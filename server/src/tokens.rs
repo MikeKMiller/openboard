@@ -51,6 +51,10 @@ pub struct Token {
     pub created_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked_at: Option<i64>,
+    /// The id of the assignee this token acts as ("me" for its agent), if tied to one. An id, so a
+    /// rename keeps the tie.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub assignee: String,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -83,6 +87,11 @@ impl Tokens {
 
     /// Makes a token and returns it with its secret, the only time the secret is seen.
     pub fn create(&self, name: &str, scope: Scope) -> Result<(Token, String), String> {
+        self.create_as(name, scope, "")
+    }
+
+    /// Makes a token that acts as the assignee with id `assignee` ("me" in its agent's calls).
+    pub fn create_as(&self, name: &str, scope: Scope, assignee: &str) -> Result<(Token, String), String> {
         let name = name.trim();
         if name.is_empty() {
             return Err("A token needs a name, like \"Desk PC\" or \"Claude\".".into());
@@ -94,8 +103,14 @@ impl Tokens {
         let mut bytes = [0u8; 32];
         getrandom::fill(&mut bytes).map_err(|error| format!("No random numbers: {error}"))?;
         let secret = format!("{PREFIX}{}", hex(&bytes));
-        let token =
-            Token { name: name.to_string(), hash: hash(&secret), scope, created_at: now_millis(), revoked_at: None };
+        let token = Token {
+            name: name.to_string(),
+            hash: hash(&secret),
+            scope,
+            created_at: now_millis(),
+            revoked_at: None,
+            assignee: assignee.trim().to_string(),
+        };
         file.tokens.push(token.clone());
         write(&self.path, &file)?;
         Ok((token, secret))

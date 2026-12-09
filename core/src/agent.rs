@@ -10,7 +10,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use crate::error::CoreError;
-use crate::model::{Lane, Module, Priority, Project, TaskItem, TaskKind, TaskLabel, TaskStatus};
+use crate::model::{Assignee, Lane, Module, Priority, Project, TaskItem, TaskKind, TaskLabel, TaskStatus};
 use crate::store::ProjectStore;
 
 const AGENTS_MD: &str = include_str!("../../AGENTS.md");
@@ -40,7 +40,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "list_tasks",
-        description: "List a project's work items, optionally only one status or lane, label, or module. Done items are left out unless include_done is true.",
+        description: "List a project's work items, optionally only one status or lane, label, module, or assignee. Done items are left out unless include_done is true.",
         schema: || {
             json!({
                 "type": "object",
@@ -49,6 +49,7 @@ pub const TOOLS: &[Tool] = &[
                     "status": { "type": "string", "description": "Lane name or status: backlog, todo, doing, done" },
                     "label": { "type": "string" },
                     "module": { "type": "string" },
+                    "assignee": { "type": "string", "description": "Assignee name, \"me\" for whoever this token acts as, or \"none\" for unassigned" },
                     "include_done": { "type": "boolean" },
                     "archived": { "type": "boolean", "description": "List the archived work items instead" }
                 },
@@ -63,11 +64,15 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "search_tasks",
-        description: "Search work items in every project. Every word must match the title, notes, id, labels, module, or project.",
+        description: "Search work items in every project. Every word must match the title, notes, id, labels, module, assignee, or project.",
         schema: || {
             json!({
                 "type": "object",
-                "properties": { "query": { "type": "string" }, "limit": { "type": "integer" } },
+                "properties": {
+                    "query": { "type": "string" },
+                    "limit": { "type": "integer" },
+                    "assignee": { "type": "string", "description": "Only this assignee's items: a name, \"me\", or \"none\"" }
+                },
                 "required": ["query"]
             })
         },
@@ -88,6 +93,7 @@ pub const TOOLS: &[Tool] = &[
                     "due": { "type": "string", "description": "YYYY-MM-DD" },
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "module": { "type": "string" },
+                    "assignee": { "type": "string", "description": "Who does it: an assignee name, or \"me\"" },
                     "top": { "type": "boolean", "description": "Put it at the top of the lane" }
                 },
                 "required": ["project", "title"]
@@ -96,7 +102,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "update_task",
-        description: "Change a work item. Only the fields given change. due or module set to an empty string clears them. labels replaces all labels; add_labels and remove_labels change some. append_notes adds a paragraph to the notes.",
+        description: "Change a work item. Only the fields given change. due, module, or assignee set to an empty string clears them. labels replaces all labels; add_labels and remove_labels change some. append_notes adds a paragraph to the notes.",
         schema: || {
             json!({
                 "type": "object",
@@ -112,11 +118,17 @@ pub const TOOLS: &[Tool] = &[
                     "labels": { "type": "array", "items": { "type": "string" } },
                     "add_labels": { "type": "array", "items": { "type": "string" } },
                     "remove_labels": { "type": "array", "items": { "type": "string" } },
-                    "module": { "type": "string", "description": "Module name, or empty to clear" }
+                    "module": { "type": "string", "description": "Module name, or empty to clear" },
+                    "assignee": { "type": "string", "description": "Assignee name, \"me\", or empty to unassign" }
                 },
                 "required": ["id"]
             })
         },
+    },
+    Tool {
+        name: "list_assignees",
+        description: "List the people and agents work can be assigned to, with their open work item counts. Agents can't add assignees; the user adds them in the app.",
+        schema: || json!({ "type": "object", "properties": {} }),
     },
     Tool {
         name: "archive_task",
@@ -135,6 +147,7 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
     let args = Args(args.as_object().cloned().unwrap_or_default());
     match tool {
         "list_projects" => list_projects(store),
+        "list_assignees" => list_assignees(store),
         "list_tasks" => list_tasks(store, &args),
         "get_task" => get_task(store, &args),
         "search_tasks" => search_tasks(store, &args),
@@ -185,6 +198,8 @@ struct Context {
     lanes: Vec<Lane>,
     labels: Vec<TaskLabel>,
     modules: Vec<Module>,
+    /// Every assignee, archived ones too, so their old items still show their names.
+    assignees: Vec<Assignee>,
 }
 
 impl Context {
@@ -193,6 +208,7 @@ impl Context {
             lanes: store.lanes(project.id.clone())?,
             labels: store.labels(project.id.clone())?,
             modules: store.modules(project.id.clone())?,
+            assignees: store.assignees(true)?,
             project,
         })
     }
@@ -212,6 +228,8 @@ impl Context {
                 .collect::<Vec<_>>(),
             "module": task.module_id.as_ref()
                 .and_then(|id| self.modules.iter().find(|module| &module.id == id).map(|module| module.name.clone())),
+            "assignee": task.assignee_id.as_ref()
+                .and_then(|id| self.assignees.iter().find(|assignee| &assignee.id == id).map(|assignee| assignee.name.clone())),
         });
         if task.archived_at.is_some() {
             value["archived"] = json!(true);
@@ -295,6 +313,86 @@ impl Context {
     }
 }
 
+/// An assignee by name, or "me" for whoever this call acts as. Empty means no one. Archived and unknown
+/// names are refused with the list of real ones, so a typo can't assign work to no one in particular.
+fn assignee_id(assignees: &[Assignee], name: &str) -> Result<Option<String>, CoreError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let wanted = if name.eq_ignore_ascii_case("me") {
+        let acting = crate::store::acting_assignee();
+        // A server token holds the assignee's id, so a rename doesn't break it; the local command
+        // names one.
+        if let Some(me) = assignees.iter().find(|assignee| assignee.id == acting) {
+            return if me.archived {
+                Err(CoreError::invalid(format!("{} is archived. Restore them in People to take work.", me.name)))
+            } else {
+                Ok(Some(me.id.clone()))
+            };
+        }
+        if acting.is_empty() {
+            return Err(CoreError::invalid(
+                "'me' needs a token tied to an assignee: openboard-server token create \"Claude\" --scope agent --as Claude \
+                 (or OPENBOARD_ASSIGNEE for the local command). Use a name instead.",
+            ));
+        }
+        acting
+    } else {
+        name.to_string()
+    };
+    let known = || {
+        let names: Vec<&str> = assignees.iter().filter(|a| !a.archived).map(|a| a.name.as_str()).collect();
+        if names.is_empty() { "none yet; add people and agents in the app".to_string() } else { names.join(", ") }
+    };
+    match assignees.iter().find(|assignee| assignee.name.eq_ignore_ascii_case(&wanted)) {
+        Some(assignee) if !assignee.archived => Ok(Some(assignee.id.clone())),
+        Some(assignee) => Err(CoreError::invalid(format!("{} is archived. Assignees: {}.", assignee.name, known()))),
+        None => Err(CoreError::invalid(format!("No assignee '{wanted}'. Assignees: {}.", known()))),
+    }
+}
+
+/// A filter: `None` for no filter, `Some(None)` for unassigned items, `Some(Some(id))` for one assignee.
+/// Archived assignees still filter, so their old items can be found.
+fn assignee_filter(store: &ProjectStore, args: &Args) -> Result<Option<Option<String>>, CoreError> {
+    let Some(name) = args.text("assignee").filter(|name| !name.trim().is_empty()) else { return Ok(None) };
+    if name.trim().eq_ignore_ascii_case("none") || name.trim().eq_ignore_ascii_case("unassigned") {
+        return Ok(Some(None));
+    }
+    let assignees: Vec<Assignee> =
+        store.assignees(true)?.into_iter().map(|assignee| Assignee { archived: false, ..assignee }).collect();
+    Ok(Some(assignee_id(&assignees, &name)?))
+}
+
+fn list_assignees(store: &ProjectStore) -> Result<Value, CoreError> {
+    let mut open: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for project in store.projects(false)? {
+        for task in store.tasks(project.id)? {
+            if let (Some(id), true) = (task.assignee_id, task.status != TaskStatus::Done) {
+                *open.entry(id).or_default() += 1;
+            }
+        }
+    }
+    let acting = crate::store::acting_assignee();
+    Ok(json!(
+        store
+            .assignees(false)?
+            .into_iter()
+            .map(|assignee| {
+                let mut value = json!({
+                    "name": assignee.name,
+                    "kind": assignee.kind.as_str(),
+                    "open_tasks": open.get(&assignee.id).copied().unwrap_or(0),
+                });
+                if !acting.is_empty() && (assignee.id == acting || assignee.name.eq_ignore_ascii_case(&acting)) {
+                    value["me"] = json!(true);
+                }
+                value
+            })
+            .collect::<Vec<_>>()
+    ))
+}
+
 fn project_by_key(store: &ProjectStore, key: &str) -> Result<Project, CoreError> {
     let projects = store.projects(true)?;
     projects
@@ -366,6 +464,7 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let label_names = args.text("label").filter(|s| !s.is_empty()).map(|s| vec![s]).or_else(|| args.list("labels"));
     let label = label_names.filter(|names| !names.is_empty()).map(|names| context.label_ids(&names)).transpose()?;
     let module = args.text("module").filter(|s| !s.is_empty()).map(|s| context.module_id(&s)).transpose()?.flatten();
+    let assignee = assignee_filter(store, args)?;
     let include_done = args.flag("include_done")
         || lanes.as_ref().is_some_and(|ids| {
             context.lanes.iter().any(|lane| ids.contains(&lane.id) && lane.status == TaskStatus::Done)
@@ -385,6 +484,7 @@ fn list_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
         .filter(|task| lanes.as_ref().is_none_or(|ids| ids.contains(&task.lane_id)))
         .filter(|task| label.as_ref().is_none_or(|ids| ids.iter().all(|id| task.label_ids.contains(id))))
         .filter(|task| module.as_ref().is_none_or(|id| task.module_id.as_ref() == Some(id)))
+        .filter(|task| assignee.as_ref().is_none_or(|wanted| &task.assignee_id == wanted))
         .map(|task| context.task_json(task, false))
         .collect();
     Ok(json!(listed))
@@ -405,10 +505,17 @@ fn get_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
 
 fn search_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let limit = args.0.get("limit").and_then(Value::as_u64).unwrap_or(20).min(100) as u32;
-    let found = store.search(args.required("query")?, limit)?;
+    let assignee = assignee_filter(store, args)?;
+    // With a filter, rank every match and filter before the limit, so it counts matching items only.
+    let found = store.search(args.required("query")?, if assignee.is_some() { u32::MAX } else { limit })?;
     let projects = store.projects(false)?;
     let mut results = Vec::new();
-    for task in found.tasks {
+    for task in found
+        .tasks
+        .into_iter()
+        .filter(|task| assignee.as_ref().is_none_or(|wanted| &task.assignee_id == wanted))
+        .take(limit as usize)
+    {
         if let Some(project) = projects.iter().find(|project| project.id == task.project_id) {
             results.push(Context::load(store, project.clone())?.task_json(&task, false));
         }
@@ -425,6 +532,7 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     // Check everything before creating, so a bad label leaves no half-made task behind.
     let labels = args.list("labels").map(|names| context.label_ids(&names)).transpose()?;
     let module = args.text("module").map(|name| context.module_id(&name)).transpose()?.flatten();
+    let assignee = args.text("assignee").map(|name| assignee_id(&context.assignees, &name)).transpose()?.flatten();
     let priority = args.text("priority").map(|p| parse_priority(&p)).transpose()?;
     let kind = args.text("type").map(|k| parse_kind(&k)).transpose()?;
     let due = args.text("due").filter(|d| !d.trim().is_empty());
@@ -444,6 +552,9 @@ fn create_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let mut task = if task != created { store.update_task(task)? } else { task };
     if let Some(labels) = labels.filter(|labels| !labels.is_empty()) {
         task = store.set_task_labels(task.id.clone(), labels)?;
+    }
+    if assignee.is_some() {
+        task = store.set_task_assignee(task.id.clone(), assignee)?;
     }
     Ok(context.task_json(&task, true))
 }
@@ -485,6 +596,7 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     labels.retain(|id| !removed.contains(id));
     let lane =
         args.text("status").filter(|s| !s.is_empty()).map(|status| context.lane(&status).cloned()).transpose()?;
+    let assignee = args.text("assignee").map(|name| assignee_id(&context.assignees, &name)).transpose()?;
 
     if task != saved {
         task = store.update_task(task)?;
@@ -495,6 +607,9 @@ fn update_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     sorted_new.sort();
     if sorted_old != sorted_new {
         task = store.set_task_labels(task.id.clone(), labels)?;
+    }
+    if let Some(assignee) = assignee.filter(|assignee| assignee != &task.assignee_id) {
+        task = store.set_task_assignee(task.id.clone(), assignee)?;
     }
     if let Some(lane) = lane.filter(|lane| lane.id != task.lane_id) {
         task = store.move_task(task.id.clone(), lane.id, 0)?;
@@ -522,7 +637,7 @@ fn delete_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
 // MARK: MCP
 
 /// The tools that only read, for agents that may look but not change anything.
-pub const READ_ONLY_TOOLS: &[&str] = &["list_projects", "list_tasks", "get_task", "search_tasks"];
+pub const READ_ONLY_TOOLS: &[&str] = &["list_projects", "list_tasks", "get_task", "search_tasks", "list_assignees"];
 
 /// Answers one MCP (JSON-RPC 2.0) message. Notifications get no answer.
 pub fn handle_mcp(store: &Arc<ProjectStore>, message: &Value) -> Option<Value> {
@@ -617,6 +732,9 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                 "no_module" => {
                     options.insert("module".into(), json!(""));
                 }
+                "no_assignee" => {
+                    options.insert("assignee".into(), json!(""));
+                }
                 _ => {
                     let value =
                         rest.get(index + 1).ok_or_else(|| CoreError::invalid(format!("--{name} needs a value.")))?;
@@ -654,8 +772,9 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         "help" | "--help" | "-h" => return Ok(Command::Help),
         "mcp" => return Ok(Command::Mcp),
         "projects" => "list_projects",
+        "assignees" | "people" => "list_assignees",
         "tasks" => {
-            need(1, "tasks <PROJECT> [--status S] [--label L] [--module M] [--all]")?;
+            need(1, "tasks <PROJECT> [--status S] [--label L] [--module M] [--assignee A] [--all]")?;
             options.insert("project".into(), json!(positional[0]));
             if options.remove("all").is_some() {
                 options.insert("include_done".into(), json!(true));
@@ -675,7 +794,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         "add" => {
             need(
                 2,
-                "add <PROJECT> <TITLE> [--notes …] [--status …] [--priority …] [--type …] [--due …] [--label …] [--module …]",
+                "add <PROJECT> <TITLE> [--notes …] [--status …] [--priority …] [--type …] [--due …] [--label …] [--module …] [--assignee …]",
             )?;
             options.insert("project".into(), json!(positional[0]));
             options.insert("title".into(), json!(positional[1..].join(" ")));
@@ -831,6 +950,60 @@ mod tests {
     }
 
     #[test]
+    fn agents_assign_work_by_name_and_find_their_own() {
+        let store = store();
+        store.create_assignee("Dana".into(), crate::model::AssigneeKind::Person, String::new()).unwrap();
+        store.create_assignee("Claude".into(), crate::model::AssigneeKind::Agent, String::new()).unwrap();
+
+        let created =
+            run(&store, "create_task", json!({ "project": "WEB", "title": "Fix header", "assignee": "dana" })).unwrap();
+        assert_eq!(created["assignee"], "Dana");
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Write copy" })).unwrap();
+
+        // "me" is whoever the token (or OPENBOARD_ASSIGNEE) acts as.
+        let mine = crate::with_acting_assignee("Claude", || {
+            run(&store, "update_task", json!({ "id": "WEB-2", "assignee": "me" })).unwrap();
+            run(&store, "list_tasks", json!({ "project": "WEB", "assignee": "me" })).unwrap()
+        });
+        assert_eq!(mine.as_array().unwrap().len(), 1);
+        assert_eq!(mine[0]["id"], "WEB-2");
+        assert!(run(&store, "list_tasks", json!({ "project": "WEB", "assignee": "me" })).is_err(), "no one to be");
+
+        run(&store, "update_task", json!({ "id": "WEB-1", "assignee": "" })).unwrap();
+        let unassigned = run(&store, "list_tasks", json!({ "project": "WEB", "assignee": "none" })).unwrap();
+        assert_eq!(unassigned[0]["id"], "WEB-1");
+        assert_eq!(unassigned[0]["assignee"], Value::Null);
+
+        let error = run(&store, "update_task", json!({ "id": "WEB-1", "assignee": "Danaa" })).unwrap_err().to_string();
+        assert!(error.contains("Dana, Claude"), "{error}");
+        let error =
+            run(&store, "create_task", json!({ "project": "WEB", "title": "X", "assignee": "Nobody" })).unwrap_err();
+        assert!(error.to_string().contains("Nobody"));
+        assert_eq!(
+            run(&store, "list_tasks", json!({ "project": "WEB" })).unwrap().as_array().unwrap().len(),
+            2,
+            "nothing half-made"
+        );
+
+        let people = crate::with_acting_assignee("Claude", || run(&store, "list_assignees", json!({})).unwrap());
+        assert_eq!(people[1], json!({ "name": "Claude", "kind": "agent", "open_tasks": 1, "me": true }));
+        let found = run(&store, "search_tasks", json!({ "query": "claude" })).unwrap();
+        assert_eq!(found[0]["id"], "WEB-2");
+        // The filter applies before the limit: Dana's item ranks below others but is still found.
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Copy edit pass" })).unwrap();
+        run(&store, "update_task", json!({ "id": "WEB-2", "assignee": "Dana" })).unwrap();
+        let top = run(&store, "search_tasks", json!({ "query": "copy", "limit": 1 })).unwrap();
+        assert_eq!(top[0]["id"], "WEB-3", "the unassigned item ranks first");
+        let found = run(&store, "search_tasks", json!({ "query": "copy", "limit": 1, "assignee": "Dana" })).unwrap();
+        assert_eq!(found.as_array().unwrap().len(), 1);
+        assert_eq!(found[0]["id"], "WEB-2");
+        let history = run(&store, "get_task", json!({ "id": "WEB-2" })).unwrap()["history"].clone();
+        assert!(
+            history.as_array().unwrap().iter().any(|change| change["field"] == "assignee" && change["to"] == "Claude")
+        );
+    }
+
+    #[test]
     fn bad_names_explain_what_exists_and_change_nothing() {
         let store = store();
         let error =
@@ -912,6 +1085,15 @@ mod tests {
             parse_command(&argv("tasks|WEB|--all")).unwrap(),
             Command::Tool("list_tasks", json!({ "project": "WEB", "include_done": true }))
         );
+        assert_eq!(
+            parse_command(&argv("tasks|WEB|--assignee|me")).unwrap(),
+            Command::Tool("list_tasks", json!({ "project": "WEB", "assignee": "me" }))
+        );
+        assert_eq!(
+            parse_command(&argv("edit|WEB-1|--no-assignee")).unwrap(),
+            Command::Tool("update_task", json!({ "id": "WEB-1", "assignee": "" }))
+        );
+        assert_eq!(parse_command(&argv("assignees")).unwrap(), Command::Tool("list_assignees", json!({})));
         assert!(matches!(parse_command(&argv("delete|WEB-1")).unwrap(), Command::Refused(_)));
         assert_eq!(
             parse_command(&argv("archive|WEB-1")).unwrap(),
@@ -954,6 +1136,7 @@ mod tests {
                 "search_tasks",
                 "create_task",
                 "update_task",
+                "list_assignees",
                 "archive_task",
                 "restore_task"
             ]

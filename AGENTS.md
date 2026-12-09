@@ -13,6 +13,10 @@ kept in the task's History.
   `backlog`, `todo`, `doing`, `done`. A project may have several lanes of one status.
 - Labels and modules are named per project. Unknown names are refused with the list of real ones;
   run `openboard projects` to see them. Agents can't create labels or modules.
+- Assignees are the people and agents work is assigned to, shared by every project, one per work
+  item: run `openboard assignees`. `me` is whoever your token acts as (a server token made with
+  `--as`, or `OPENBOARD_ASSIGNEE` on a local file); `none` filters unassigned items. Agents can't
+  create assignees.
 - Priority: `none`, `low`, `medium`, `high`, `urgent`. Type: `task`, `bug`, `feature`, `improvement`.
 - Due dates are `YYYY-MM-DD`.
 
@@ -22,16 +26,18 @@ Every command prints JSON. Errors go to stderr with exit code 1 and say what to 
 
 ```
 openboard projects                                  projects, keys, lanes, labels, modules
-openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--all] [--archived]
+openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--assignee me] [--all] [--archived]
                                                     open work items in board order (--all adds done,
                                                     --archived lists the archived ones instead)
 openboard show WEB-12                               one item with notes and change history
 openboard search "header bug" [--limit 20]          search every project
+openboard assignees                                 people and agents, with open item counts
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
-              [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--top]
+              [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--assignee Dana] [--top]
 openboard edit WEB-12 [--title …] [--notes …] [--append-notes …] [--status doing]
               [--priority …] [--type …] [--due 2026-12-01 | --no-due]
               [--label …]… [--add-label …] [--remove-label …] [--module … | --no-module]
+              [--assignee … | --no-assignee]
 openboard move WEB-12 "In Progress"                 same as edit --status
 openboard done WEB-12                               move to the Done lane
 openboard archive WEB-12                            hide it from the board; kept, with its history
@@ -52,9 +58,9 @@ change some. `--append-notes` adds a paragraph to the notes; prefer it to rewrit
 ## MCP
 
 Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `list_projects`,
-`list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `archive_task`,
-`restore_task`. They take the same fields as the command, in snake_case (`append_notes`,
-`add_labels`, `include_done`, `archived`). There is no delete tool: archive instead, which the user
+`list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `list_assignees`,
+`archive_task`, `restore_task`. They take the same fields as the command, in snake_case (`append_notes`,
+`add_labels`, `include_done`, `archived`, `assignee`). There is no delete tool: archive instead, which the user
 can undo in the app.
 
 With an OpenBoard server, connect to its MCP endpoint with an agent token:
@@ -65,7 +71,8 @@ or run `openboard mcp` with `OPENBOARD_SERVER` and `OPENBOARD_TOKEN` set.
 
 - Read before you write: `show` the task, or `tasks` the lane, so you don't duplicate work.
 - Keep titles short and put detail in notes. Add what you did with `append_notes`.
-- Move a task to `doing` when you start it and to `done` when it's finished.
+- Move a task to `doing` when you start it and to `done` when it's finished. If your token acts as
+  an assignee, take the item first (`--assignee me`), so the board shows who is on it.
 - The data is the user's own. To get rid of a duplicate or dropped item, archive it; delete only
   when the user asks.
 
@@ -89,7 +96,7 @@ Rust core plus a SwiftUI app, local SQLite data, no server, no Xcode project.
 
 - `core/` Rust crate `openboard-core`: models, rules, SQLite (`rusqlite`, bundled), JSON export and import. All logic and validation live here.
   - `src/store.rs` the `ProjectStore` object exported to Swift; task edits record a `TaskChange` each (the task's history). `src/db.rs` schema migrations and queries. `src/transfer.rs` export and import. `src/search.rs` the ⌘K search: every word must match somewhere (title, notes, id, labels, module, cycle, project), ranked, any script.
-  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `archive_task`, `restore_task`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the `openboard` command (`openboard mcp` serves MCP on stdio). `src/remote.rs` (feature `remote`, `ureq`) is its client for an OpenBoard server (`--server`/`--token`, `OPENBOARD_SERVER`/`OPENBOARD_TOKEN`): tools go to `POST /api/v1/tool/{name}`, and `openboard mcp` answers with `agent::answer_mcp` and runs each tool there. Only the Windows builds turn the feature on (CI passes `--features remote`), so the Mac app carries no HTTP client; the server crate tests the client against a running server. The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
+  - `src/agent.rs` what agents use: tools (`list_projects`, `list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `list_assignees`, `archive_task`, `restore_task`, plus `delete_task` for the command only: agents archive instead) that take names people see (`WEB-12`, lane names, label names), the MCP handler, and the command-line parser. `src/bin/openboard.rs` is the `openboard` command (`openboard mcp` serves MCP on stdio). `src/remote.rs` (feature `remote`, `ureq`) is its client for an OpenBoard server (`--server`/`--token`, `OPENBOARD_SERVER`/`OPENBOARD_TOKEN`): tools go to `POST /api/v1/tool/{name}`, and `openboard mcp` answers with `agent::answer_mcp` and runs each tool there. Only the Windows builds turn the feature on (CI passes `--features remote`), so the Mac app carries no HTTP client; the server crate tests the client against a running server. The first part of `AGENTS.md` (above its marker line) is the guide built into the binary (`openboard help`, MCP `instructions`), so keep it in step with the tools.
 - `Sources/OpenBoardCore/` and `Sources/OpenBoardCoreFFI/include/` are generated by `build.sh` (UniFFI). Never edit them; they are git-ignored.
 - `Sources/OpenBoard/` the SwiftUI app. `AppModel.swift` holds state and calls the store (projects, labels, modules, and lanes in `AppModel+Projects.swift`; work items, export, and import in `AppModel+Tasks.swift`); views stay thin. The loaded arrays are written only in `AppModel.swift` (`reload`, the `replaceLocally` helpers), and `attempt` wraps every store call so a failure shows as `errorMessage`. `Entry.swift` is `@main`: the app, or the agent command when started as `openboard`.
   - Window (`ContentView.swift`): no title bar and no split view. The sidebar and the page sit side by side on one background (sidebar material plus the project theme); the page is a rounded card inset by the page frame (Settings > Appearance, ⌥⌘F), so sidebar and frame read as one surface. The sidebar resizes by its edge (210 to 320 pt) and hides with ⌘S (`model.isSidebarVisible`); hidden, it takes the traffic lights with it and peeks in from the left edge. The selected work item opens in `TaskPanel` (`TaskDetailView.swift`) on the right, on the same background, with Details and History tabs. Title and notes save after a 2 s pause, on Return, on leaving the field, or with the ✓ that shows while they're unsaved; everything else saves at once. The store folds a title or notes change into the previous one to the same field within a minute (`record_text`), so History shows one entry per edit. Replacing the `.sidebar` command group drops groups placed `before: .sidebar`, so the View menu items all live in one `CommandGroup(replacing: .sidebar)`.
@@ -98,7 +105,7 @@ Rust core plus a SwiftUI app, local SQLite data, no server, no Xcode project.
   - The Dock icon (`DockIcon.swift`) is always set at run time (256 px in an 8-bit context, 256 KB), even when it matches the icon `build.sh` baked in (`OAIconStyle`, `OAIconLook`), so it never shows in macOS 26's gray box for icons it can't use as they are. The bundle's `.icns` (`AppIconBundleArt`) stays out of that box too: full-color PNGs (macOS 26 boxes grayscale ones), the tile on the 824-in-1024 grid, no shadow or outline. Check with `NSWorkspace.shared.icon(forFile:)` on a fresh copy with its own bundle id (icons are cached).
   - App icons: 10 drawn styles in black and white, each in a Light look (white tile) and a Dark look (black tile), in `AppIconArt.swift` (shared with `tools/make_icon.swift`, so SwiftUI only, no SF Symbols: their license bars icon use). Settings › Icon picks style and look; the look is the user's choice and doesn't follow the system's dark mode. `DockIcon.swift` shows the choice in the Dock. `build.sh` bakes the choice (or `APP_ICON=<style>`, `APP_ICON_LOOK=light|dark`) into the `.icns`.
   - Settings: keys, defaults, and option enums in `Settings.swift`; the window in `SettingsView.swift`, laid out like System Settings: the panes in a fixed 200 pt sidebar under a search field (⌘F), the pane on the right on one surface with its title (the toolbar background is hidden), in a 720 by 560 window; a pane taller than that scrolls. The sidebar doesn't resize or fold: `navigationSplitViewColumnWidth` (min = max; it only takes effect as the sidebar's outermost modifier) fixes its width, and `FixedSidebar` (`AppKit/`) keeps the AppKit split view item from collapsing, which SwiftUI turns back on as it updates. `SettingsCatalog.swift` lists every control with its label, pane, and search keywords; the window takes its labels from it and each row carries `.settingAnchor` (an id to scroll to and the highlight). Typing in the sidebar lists the matches by pane, and picking one, or Return for the first, opens its pane, scrolls to the row, and highlights it; ⌘K finds settings too and hands one over through `model.revealedSetting`. `SETTINGS` lines check both; per-project name, key, icon, color, and labels in `ProjectSettingsView.swift`. Views read settings with `@AppStorage`; the model reads `model.defaults`. Test runs use their own cleared defaults suite.
-  - Design: task ids like `WEB-12`, type icons, colored state icons, signal-bar priorities, bordered property chips, Filters and Display menus, cycles and modules. Keep it lean: no members, views, pages, or analytics dashboards.
+  - Design: task ids like `WEB-12`, type icons, colored state icons, signal-bar priorities, bordered property chips, Filters and Display menus, cycles and modules. Keep it lean: assignees are names, not accounts; no sign-in, views, pages, or analytics dashboards.
 - `linux/` the Linux app, crate `openboard-linux`: GTK 4 through `gtk4-rs`, no libadwaita, on the same core by path. One executable, `openboard`: the window without arguments, the agent command with them.
   - `main.rs` holds `State` and `App`. There is no widget state to keep in step: `App::refresh` reloads from the store and rebuilds sidebar, page, and task panel on the next idle (a board is a few hundred widgets). Scroll positions survive through named `Adjustment`s (`App::adjustment`); the task panel is rebuilt only when what it shows changes (`panel::Key`), so typing and focus survive, and its fields save by reading the task at that moment (`App::edit_task`), never a copy from when the widget was built.
   - `assets.rs` what the binary carries: the Inter font (`fonts/`, SIL OFL), loaded for this process only through fontconfig before GTK starts, and the app icons from `site/shared/icons` for Settings; the first run of a bare binary puts the icon where launchers look.
@@ -108,6 +115,7 @@ Rust core plus a SwiftUI app, local SQLite data, no server, no Xcode project.
   - Check: `cd linux && cargo test && cargo clippy --all-targets`, then look at the window in light and dark with `OPENBOARD_STORE` on a copy in `/tmp`. `linux/install.sh` builds and installs for the user; in a release download it installs the binary beside it (`release.yml` packs it).
 - `server/` the OpenBoard server, crate `openboard-server` (`axum`), on the same core by path, run on the maintainer's Unraid server behind Pangolin (design and plan: `core/SERVER.md`; setup: `server/README.md`). Two ports: the app API (`POST /api/v1/call/{method}` is `api::call`, the same JSON as the Windows C bridge, plus `batch`, `tool/{name}`, and server-sent `events`) and MCP (`POST /mcp`, `agent::handle_mcp_with`), which is the only part published and serves agent tokens only. Tokens (`app`, `agent`, `agent-read`) live hashed in `tokens.json` in the data folder; each request's History entries carry the token's name (`with_history_source`, `TaskChange.source`). Writes through the server or by another program on the file (`data_version`) send an event so apps reload. `server/Dockerfile` builds from the repository root (Debian slim, so Unraid's Console has a shell); `.github/workflows/server.yml` tests it and publishes the public image `ghcr.io/mikekmiller/openboard-server`. It installs as an Unraid app from `templates/openboard-server.xml` (icon `templates/openboard.png`; `ca_profile.xml` at the root is for the Community Applications listing). On a first start with no tokens it makes an app token "First PC" and prints it once in the log (`tokens::first_token`). Check: `cd server && cargo test && cargo clippy --all-targets -- -D warnings`.
 - `samples/sample-data.json` is an export file with test data (5 projects, cycles, modules, labels). A Rust test imports it, so keep it in step with the export format.
+- Assignees (`Assignee`, `assignee` table, `task.assignee_id`): people and agents, names only (nobody signs in), shared by every project, one per work item. Assignment changes only through `set_task_assignee`, never `update_task`, so a client that doesn't know the field can't clear it by saving a task; History records it as `assignee`. Archived assignees keep their items and take no new ones. Agents name them (`assignee`, `"me"` via `with_acting_assignee`, which the server sets from a token made with `--as`); they can't create them.
 - Lanes: every project has one Backlog lane plus board lanes typed To Do, In Progress, or Done. A task's status is always its lane's type; Rust keeps them in sync.
 - `site/` the website: one landing page (`index.html`, `styles.css`, `main.js`, and `theme.js`, a working copy of the theme editor that recolors a small window), plain HTML/CSS/JS with no build step, showing the app's light look. `site/shared/` holds `facts.js` (the numbers and links), `clips/` (videos), `shots/`, and `icons/`. Downloads link to `releases/latest/download/OpenBoard.dmg`.
 

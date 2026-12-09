@@ -6,9 +6,9 @@ use rusqlite::Connection;
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind,
-    TaskLabel, TaskStatus, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
-    validate_date,
+    Assignee, AssigneeKind, Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project,
+    TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalized_key, normalized_theme_colors, required_text,
+    suggested_key, validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -215,6 +215,112 @@ impl ProjectStore {
         Ok(updated)
     }
 
+    /// People and agents work items can be assigned to, in menu order. Shared by every project.
+    pub fn assignees(&self, include_archived: bool) -> Result<Vec<Assignee>, CoreError> {
+        db::assignees(&self.connection(), include_archived)
+    }
+
+    /// Adds a person or an agent. Names are unique, ignoring case; an empty color takes the next one.
+    pub fn create_assignee(&self, name: String, kind: AssigneeKind, color: String) -> Result<Assignee, CoreError> {
+        let name = required_text(&name, "Name")?;
+        let connection = self.connection();
+        unique_assignee_name(&connection, &name, None)?;
+        let order = db::next_assignee_order(&connection)?;
+        let color = if color.trim().is_empty() {
+            PROJECT_COLORS[usize::try_from(order).unwrap_or(0) % PROJECT_COLORS.len()].to_string()
+        } else {
+            color.trim().to_string()
+        };
+        let assignee =
+            Assignee { id: db::new_id(), name, kind, color, icon: String::new(), archived: false, sort_order: order };
+        db::upsert_assignee(&connection, &assignee)?;
+        Ok(assignee)
+    }
+
+    /// Saves an assignee's name, kind, color, icon, and whether it's archived. Archived assignees keep
+    /// their work items and leave the menus.
+    pub fn update_assignee(&self, assignee: Assignee) -> Result<Assignee, CoreError> {
+        let name = required_text(&assignee.name, "Name")?;
+        let connection = self.connection();
+        let saved = db::assignee(&connection, &assignee.id)?;
+        unique_assignee_name(&connection, &name, Some(&saved.id))?;
+        let updated = Assignee {
+            name,
+            kind: assignee.kind,
+            color: assignee.color.trim().to_string(),
+            icon: assignee.icon.trim().to_string(),
+            archived: assignee.archived,
+            ..saved
+        };
+        db::upsert_assignee(&connection, &updated)?;
+        Ok(updated)
+    }
+
+    /// Deletes an assignee; their work items become unassigned, each with a History entry.
+    pub fn delete_assignee(&self, id: String) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let assignee = db::assignee(&connection, &id)?;
+        let transaction = connection.transaction()?;
+        let tasks: Vec<String> = transaction
+            .prepare("SELECT id FROM task WHERE assignee_id = ?1")?
+            .query_map([&id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        for task_id in &tasks {
+            db::set_task_assignee(&transaction, task_id, None)?;
+            record(&transaction, task_id, "assignee", &assignee.name, "")?;
+        }
+        transaction.execute("DELETE FROM assignee WHERE id = ?1", [&id])?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Puts the assignees in this order.
+    pub fn set_assignee_order(&self, ordered_ids: Vec<String>) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        for (order, id) in ordered_ids.iter().enumerate() {
+            let assignee = db::assignee(&transaction, id)?;
+            db::upsert_assignee(&transaction, &Assignee { sort_order: order as i64, ..assignee })?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Assigns the work item to someone, or to no one with `None`.
+    pub fn set_task_assignee(&self, task_id: String, assignee_id: Option<String>) -> Result<TaskItem, CoreError> {
+        let mut connection = self.connection();
+        let task = db::task(&connection, &task_id)?;
+        let assignee_id = assignee_id.filter(|id| !id.is_empty());
+        let new = match &assignee_id {
+            Some(id) => {
+                let assignee = db::assignee(&connection, id)?;
+                if assignee.archived && task.assignee_id.as_deref() != Some(id) {
+                    return Err(CoreError::invalid(format!(
+                        "{} is archived. Restore them in People to assign work to them.",
+                        assignee.name
+                    )));
+                }
+                assignee.name
+            }
+            None => String::new(),
+        };
+        if task.assignee_id == assignee_id {
+            return Ok(task);
+        }
+        let old = task
+            .assignee_id
+            .as_deref()
+            .and_then(|id| db::assignee(&connection, id).ok())
+            .map(|assignee| assignee.name)
+            .unwrap_or_default();
+        let transaction = connection.transaction()?;
+        db::set_task_assignee(&transaction, &task_id, assignee_id.as_deref())?;
+        record(&transaction, &task_id, "assignee", &old, &new)?;
+        let updated = db::task(&transaction, &task_id)?;
+        transaction.commit()?;
+        Ok(updated)
+    }
+
     pub fn set_project_archived(&self, id: String, archived: bool) -> Result<Project, CoreError> {
         let connection = self.connection();
         let project = Project { archived, ..db::project(&connection, &id)? };
@@ -370,6 +476,7 @@ impl ProjectStore {
             cycle_id: None,
             module_id: None,
             archived_at: None,
+            assignee_id: None,
         }
         .with_status(lane.status);
         if at_top {
@@ -692,6 +799,32 @@ pub fn with_history_source<T>(source: &str, body: impl FnOnce() -> T) -> T {
     let result = body();
     HISTORY_SOURCE.with(|current| *current.borrow_mut() = previous);
     result
+}
+
+thread_local! {
+    static ACTING_ASSIGNEE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Runs `body` acting as an assignee, by id (a server token tied to one) or name (`OPENBOARD_ASSIGNEE`
+/// for the local command): what agents mean by "me". Empty means no one.
+pub fn with_acting_assignee<T>(assignee: &str, body: impl FnOnce() -> T) -> T {
+    let previous = ACTING_ASSIGNEE.with(|current| current.replace(assignee.to_string()));
+    let result = body();
+    ACTING_ASSIGNEE.with(|current| *current.borrow_mut() = previous);
+    result
+}
+
+pub(crate) fn acting_assignee() -> String {
+    ACTING_ASSIGNEE.with(|current| current.borrow().clone())
+}
+
+fn unique_assignee_name(connection: &Connection, name: &str, except: Option<&str>) -> Result<(), CoreError> {
+    match db::assignee_named(connection, name)? {
+        Some(other) if Some(other.id.as_str()) != except => {
+            Err(CoreError::invalid(format!("There is already someone named {}.", other.name)))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn history_source() -> String {
@@ -1181,6 +1314,117 @@ mod tests {
         assert_eq!(names(store.projects(true).unwrap()), ["B", "A", "C", "Old"]);
         assert!(matches!(store.move_project(archived.id, 0), Err(CoreError::InvalidInput { .. })));
         let _ = b;
+    }
+
+    #[test]
+    fn assignees_are_shared_named_once_and_ordered() {
+        let store = store();
+        let dana = store.create_assignee(" Dana ".into(), AssigneeKind::Person, String::new()).unwrap();
+        let claude = store.create_assignee("Claude".into(), AssigneeKind::Agent, "purple".into()).unwrap();
+        assert_eq!(dana.name, "Dana");
+        assert!(!dana.color.is_empty(), "an empty color takes one from the palette");
+        assert_eq!(claude.color, "purple");
+        assert!(matches!(
+            store.create_assignee("dana".into(), AssigneeKind::Person, String::new()),
+            Err(CoreError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            store.create_assignee("  ".into(), AssigneeKind::Person, String::new()),
+            Err(CoreError::InvalidInput { .. })
+        ));
+        assert_eq!(
+            store.assignees(false).unwrap().iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+            ["Dana", "Claude"]
+        );
+
+        store.set_assignee_order(vec![claude.id.clone(), dana.id.clone()]).unwrap();
+        assert_eq!(store.assignees(false).unwrap()[0].name, "Claude");
+
+        let renamed =
+            store.update_assignee(Assignee { name: "Dana K".into(), icon: "🦊".into(), ..dana.clone() }).unwrap();
+        assert_eq!((renamed.name.as_str(), renamed.icon.as_str()), ("Dana K", "🦊"));
+        assert!(matches!(
+            store.update_assignee(Assignee { name: "CLAUDE".into(), ..dana.clone() }),
+            Err(CoreError::InvalidInput { .. })
+        ));
+        store.update_assignee(Assignee { archived: true, ..renamed }).unwrap();
+        assert_eq!(store.assignees(false).unwrap().len(), 1);
+        assert_eq!(store.assignees(true).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn assigning_records_history_and_saving_a_task_keeps_its_assignee() {
+        let store = store();
+        let website = store.create_project("Website".into()).unwrap();
+        let task = store.create_task(lane(&store, &website, TaskStatus::Todo).id, "Fix".into(), false).unwrap();
+        let dana = store.create_assignee("Dana".into(), AssigneeKind::Person, String::new()).unwrap();
+        let claude = store.create_assignee("Claude".into(), AssigneeKind::Agent, String::new()).unwrap();
+
+        let assigned = store.set_task_assignee(task.id.clone(), Some(dana.id.clone())).unwrap();
+        assert_eq!(assigned.assignee_id.as_deref(), Some(dana.id.as_str()));
+        store.set_task_assignee(task.id.clone(), Some(claude.id.clone())).unwrap();
+        // Same again changes nothing and records nothing.
+        store.set_task_assignee(task.id.clone(), Some(claude.id.clone())).unwrap();
+
+        // A client that doesn't know the field saves the task without it: the assignee stays.
+        let saved = store.update_task(TaskItem { title: "Fix it".into(), assignee_id: None, ..assigned }).unwrap();
+        assert_eq!(saved.assignee_id.as_deref(), Some(claude.id.as_str()));
+
+        let history: Vec<(String, String, String)> = store
+            .task_history(task.id.clone())
+            .unwrap()
+            .into_iter()
+            .filter(|change| change.field == "assignee")
+            .map(|change| (change.field, change.old_value, change.new_value))
+            .collect();
+        assert_eq!(
+            history,
+            [("assignee".into(), "Dana".into(), "Claude".into()), ("assignee".into(), String::new(), "Dana".into()),]
+        );
+
+        let cleared = store.set_task_assignee(task.id.clone(), None).unwrap();
+        assert_eq!(cleared.assignee_id, None);
+        assert!(matches!(
+            store.set_task_assignee(task.id.clone(), Some("missing".into())),
+            Err(CoreError::NotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn archived_assignees_keep_their_items_but_take_no_new_ones() {
+        let store = store();
+        let website = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &website, TaskStatus::Todo).id;
+        let first = store.create_task(todo.clone(), "First".into(), false).unwrap();
+        let second = store.create_task(todo, "Second".into(), false).unwrap();
+        let dana = store.create_assignee("Dana".into(), AssigneeKind::Person, String::new()).unwrap();
+        store.set_task_assignee(first.id.clone(), Some(dana.id.clone())).unwrap();
+        store.update_assignee(Assignee { archived: true, ..dana.clone() }).unwrap();
+
+        assert_eq!(store.tasks(website.id.clone()).unwrap()[0].assignee_id.as_deref(), Some(dana.id.as_str()));
+        assert!(matches!(
+            store.set_task_assignee(second.id, Some(dana.id.clone())),
+            Err(CoreError::InvalidInput { .. })
+        ));
+
+        store.delete_assignee(dana.id).unwrap();
+        assert_eq!(store.tasks(website.id).unwrap()[0].assignee_id, None);
+        let history = store.task_history(first.id).unwrap();
+        assert_eq!((history[0].field.as_str(), history[0].old_value.as_str()), ("assignee", "Dana"));
+    }
+
+    #[test]
+    fn search_finds_work_by_assignee() {
+        let store = store();
+        let website = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &website, TaskStatus::Todo).id;
+        let header = store.create_task(todo.clone(), "Fix the header".into(), false).unwrap();
+        store.create_task(todo, "Write copy".into(), false).unwrap();
+        let dana = store.create_assignee("Dana Kim".into(), AssigneeKind::Person, String::new()).unwrap();
+        store.set_task_assignee(header.id.clone(), Some(dana.id)).unwrap();
+
+        let found = store.search_tasks("kim".into(), 10).unwrap();
+        assert_eq!(found.iter().map(|task| task.id.as_str()).collect::<Vec<_>>(), [header.id.as_str()]);
     }
 
     #[test]

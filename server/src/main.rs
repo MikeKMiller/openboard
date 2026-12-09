@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use openboard_core::ProjectStore;
+use openboard_core::{AssigneeKind, ProjectStore};
 
 use crate::tokens::{Scope, Tokens};
 
@@ -19,7 +19,9 @@ openboard-server: the OpenBoard store behind HTTP, for the apps and for agents.
 
 Commands:
   serve                              run the server
-  token create <name> [--scope S]    make a token; S is app (default), agent, or agent-read
+  token create <name> [--scope S] [--as A]
+                                     make a token; S is app (default), agent, or agent-read;
+                                     A is the person or agent it acts as (its me), added if new
   token list                         list tokens (never their secrets)
   token revoke <name>                stop a token from working
   backup                             write a backup now
@@ -96,20 +98,31 @@ fn run(settings: &Settings, args: &[String]) -> Result<(), String> {
     match words.as_slice() {
         ["serve"] => serve(settings),
         ["token", "create", rest @ ..] => {
-            let (name, scope) = token_arguments(rest)?;
+            let (name, scope, assignee) = token_arguments(rest)?;
             prepare_data(settings)?;
-            let (token, secret) = settings.tokens().create(&name, scope)?;
+            let assignee = assignee.map(|wanted| tied_assignee(settings, &wanted, scope)).transpose()?;
+            let (assignee_id, assignee_name) = assignee.unzip();
+            let (token, secret) = settings.tokens().create_as(&name, scope, &assignee_id.unwrap_or_default())?;
+            let acting = assignee_name.map(|name| format!(", acting as {name}")).unwrap_or_default();
             println!(
-                "Made a {} token named '{}'. It won't be shown again:\n\n{secret}\n",
+                "Made a {} token named '{}'{acting}. It won't be shown again:\n\n{secret}\n",
                 token.scope.name(),
                 token.name
             );
             Ok(())
         }
         ["token", "list"] => {
+            let assignees = open_store(settings).and_then(|store| store.assignees(true).map_err(|e| e.to_string()));
+            let assignees = assignees.unwrap_or_default();
             for token in settings.tokens().list()? {
                 let state = if token.revoked_at.is_some() { "revoked" } else { "live" };
-                println!("{:<24} {:<11} {state}", token.name, token.scope.name());
+                let tied = assignees.iter().find(|assignee| assignee.id == token.assignee);
+                let acting = match (token.assignee.is_empty(), tied) {
+                    (true, _) => String::new(),
+                    (false, Some(assignee)) => format!("  as {}", assignee.name),
+                    (false, None) => "  as a deleted assignee".to_string(),
+                };
+                println!("{:<24} {:<11} {state}{acting}", token.name, token.scope.name());
             }
             Ok(())
         }
@@ -137,21 +150,43 @@ fn run(settings: &Settings, args: &[String]) -> Result<(), String> {
     }
 }
 
-fn token_arguments(rest: &[&str]) -> Result<(String, Scope), String> {
+fn token_arguments(rest: &[&str]) -> Result<(String, Scope, Option<String>), String> {
     let mut scope = Scope::App;
+    let mut assignee = None;
     let mut name = Vec::new();
     let mut words = rest.iter();
     while let Some(word) = words.next() {
         if *word == "--scope" {
             scope = Scope::parse(words.next().ok_or("--scope needs a value.")?)?;
+        } else if *word == "--as" {
+            assignee = Some(words.next().ok_or("--as needs the name of a person or agent.")?.to_string());
         } else {
             name.push(*word);
         }
     }
     if name.is_empty() {
-        return Err("Name the token: token create \"Desk PC\" [--scope app|agent|agent-read]".into());
+        return Err("Name the token: token create \"Desk PC\" [--scope app|agent|agent-read] [--as NAME]".into());
     }
-    Ok((name.join(" "), scope))
+    Ok((name.join(" "), scope, assignee))
+}
+
+/// The assignee a new token acts as: the existing one with this name, or a new one (an agent for agent
+/// tokens, a person for app tokens). Returns its id, which the token keeps, and its name.
+fn tied_assignee(settings: &Settings, wanted: &str, scope: Scope) -> Result<(String, String), String> {
+    let store = open_store(settings)?;
+    let wanted = wanted.trim();
+    if let Some(found) = store
+        .assignees(true)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .find(|assignee| assignee.name.eq_ignore_ascii_case(wanted))
+    {
+        return Ok((found.id, found.name));
+    }
+    let kind = if scope == Scope::App { AssigneeKind::Person } else { AssigneeKind::Agent };
+    let made = store.create_assignee(wanted.to_string(), kind, String::new()).map_err(|error| error.to_string())?;
+    println!("Added {} {} to People.", if kind == AssigneeKind::Agent { "the agent" } else { "the person" }, made.name);
+    Ok((made.id, made.name))
 }
 
 fn prepare_data(settings: &Settings) -> Result<(), String> {

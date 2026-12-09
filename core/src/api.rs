@@ -12,7 +12,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::error::CoreError;
-use crate::model::{Cycle, Module, NewProject, PinKind, Project, TaskItem, TaskLabel, TaskStatus};
+use crate::model::{
+    Assignee, AssigneeKind, Cycle, Module, NewProject, PinKind, Project, TaskItem, TaskLabel, TaskStatus,
+};
 use crate::store::ProjectStore;
 use crate::transfer::ImportMode;
 
@@ -21,6 +23,7 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "projects",
     "suggest_project_key",
     "labels",
+    "assignees",
     "lanes",
     "tasks",
     "archived_tasks",
@@ -72,6 +75,15 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "update_label" => to_json(store.update_label(a.get::<TaskLabel>("label")?)),
         "delete_label" => to_json(store.delete_label(a.get("id")?)),
         "set_task_labels" => to_json(store.set_task_labels(a.get("task_id")?, a.get("label_ids")?)),
+
+        "assignees" => to_json(store.assignees(a.get("include_archived")?)),
+        "create_assignee" => {
+            to_json(store.create_assignee(a.get("name")?, a.get::<AssigneeKind>("kind")?, a.get("color")?))
+        }
+        "update_assignee" => to_json(store.update_assignee(a.get::<Assignee>("assignee")?)),
+        "delete_assignee" => to_json(store.delete_assignee(a.get("id")?)),
+        "set_assignee_order" => to_json(store.set_assignee_order(a.get("ordered_ids")?)),
+        "set_task_assignee" => to_json(store.set_task_assignee(a.get("task_id")?, a.get("assignee_id")?)),
 
         "lanes" => to_json(store.lanes(a.get("project_id")?)),
         "create_lane" => {

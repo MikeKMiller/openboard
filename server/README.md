@@ -36,13 +36,15 @@ GitHub's registry (`ghcr.io/mikekmiller/openboard-server`), so there is nothing 
 
    ```
    openboard-server token create "Laptop"
-   openboard-server token create "Claude" --scope agent
+   openboard-server token create "Claude" --scope agent --as Claude
    openboard-server token list
    openboard-server token revoke "Laptop"
    ```
 
    - The server keeps only a hash of each token, in `tokens.json`.
    - Changes made with a token show its name in the work item's History.
+   - `--as Claude` ties the token to the assignee Claude (added to People if new): the agent can then
+     take work with `assignee: "me"` and list its own with `list_tasks` and `assignee: "me"`.
 
 Updates come like any Unraid app's: Docker tab › Check for Updates. The server applies its own data
 migrations when it starts.
