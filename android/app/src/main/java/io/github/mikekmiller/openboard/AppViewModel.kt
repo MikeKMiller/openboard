@@ -18,6 +18,40 @@ sealed interface Route {
     data class Board(val projectId: String) : Route
     data class Task(val taskId: String) : Route
     data object Search : Route
+    data class ProjectSettings(val projectId: String) : Route
+    data class ArchivedItems(val projectId: String) : Route
+    data object ArchivedProjects : Route
+    data object People : Route
+}
+
+/** A board's filters, as the desktop's Filters menu has them; empty sets show everything. */
+data class Filters(
+    val kinds: Set<TaskKind> = emptySet(),
+    val priorities: Set<Priority> = emptySet(),
+    val labels: Set<String> = emptySet(),
+    val module: String? = null,
+    /** Assignee ids; [UNASSIGNED] stands for items without one. */
+    val assignees: Set<String> = emptySet(),
+) {
+    val count get() = kinds.size + priorities.size + labels.size + (if (module == null) 0 else 1) + assignees.size
+
+    fun matches(task: TaskItem) =
+        (kinds.isEmpty() || task.kind in kinds) &&
+            (priorities.isEmpty() || task.priority in priorities) &&
+            (labels.isEmpty() || task.labelIds.any { it in labels }) &&
+            (module == null || task.moduleId == module) &&
+            (assignees.isEmpty() || (task.assigneeId ?: UNASSIGNED) in assignees)
+
+    /** These filters without the labels, module, and assignees that no longer exist (deleted here or elsewhere). */
+    fun within(labels: Set<String>, modules: Set<String>, assignees: Set<String>) = copy(
+        labels = this.labels.filterTo(mutableSetOf()) { it in labels },
+        module = module?.takeIf { it in modules },
+        assignees = this.assignees.filterTo(mutableSetOf()) { it == UNASSIGNED || it in assignees },
+    )
+
+    companion object {
+        const val UNASSIGNED = ""
+    }
 }
 
 /** One connection to a server: its client and the board that follows it. */
@@ -35,6 +69,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val savedAddress: String get() = credentials.address
 
     val routes = mutableStateListOf<Route>(Route.Projects)
+
+    /** Each project's board filters, kept while the app runs. */
+    val filters = androidx.compose.runtime.mutableStateMapOf<String, Filters>()
 
     init {
         // With an address and token from last time, open straight away; the connection bar says if the
@@ -85,6 +122,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun go(route: Route) {
         routes += route
+    }
+
+    /** Back to the nearest [route] on the stack (after archiving or deleting what a screen showed). */
+    fun backTo(route: Route) {
+        val at = routes.lastIndexOf(route)
+        if (at >= 0) while (routes.lastIndex > at) routes.removeAt(routes.lastIndex)
     }
 
     /** Back one screen; false when there is nothing to go back to. */

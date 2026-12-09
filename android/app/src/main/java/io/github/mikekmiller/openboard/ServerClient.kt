@@ -209,6 +209,45 @@ class Api(val client: ServerClient) {
     suspend fun restoreTask(id: String) = client.call("restore_task", args("id" to id), TaskItem.serializer())
     suspend fun archivedTasks(projectId: String) = client.call("archived_tasks", args("project_id" to projectId), ListSerializer(TaskItem.serializer()))
     suspend fun history(taskId: String) = client.call("task_history", args("task_id" to taskId), ListSerializer(TaskChange.serializer()))
+    // Projects, lanes, labels, modules, and people: what Project Settings and People change.
+    suspend fun allProjects() = client.call("projects", args("include_archived" to true), ListSerializer(Project.serializer()))
+    suspend fun createProject(name: String, key: String, icon: String, color: String) = client.call("create_project_from",
+        buildJsonObject {
+            put("draft", buildJsonObject {
+                put("name", name); put("key", key); put("icon", icon); put("color", color)
+                put("theme_colors", buildJsonArray {}); put("theme_mode", "auto"); put("theme_intensity", 50); put("theme_grain", 0)
+            })
+        }, Project.serializer())
+    suspend fun updateProject(project: Project) =
+        client.call("update_project", buildJsonObject { put("project", ServerJson.encodeToJsonElement(Project.serializer(), project)) }, Project.serializer())
+    suspend fun moveProject(id: String, index: Int) = client.run("move_project", args("id" to id, "index" to index.coerceAtLeast(0)))
+    suspend fun setProjectArchived(id: String, archived: Boolean) = client.run("set_project_archived", args("id" to id, "archived" to archived))
+    suspend fun deleteProject(id: String) = client.run("delete_project", args("id" to id))
+    suspend fun createLane(projectId: String, name: String, status: TaskStatus) =
+        client.run("create_lane", args("project_id" to projectId, "name" to name, "status" to status.wire))
+    suspend fun renameLane(id: String, name: String) = client.run("rename_lane", args("id" to id, "name" to name))
+    suspend fun setLaneStatus(id: String, status: TaskStatus) = client.run("set_lane_status", args("id" to id, "status" to status.wire))
+    suspend fun moveLane(id: String, index: Int) = client.run("move_lane", args("id" to id, "index" to index.coerceAtLeast(0)))
+    suspend fun deleteLane(id: String, moveTo: String) = client.run("delete_lane", args("id" to id, "move_tasks_to" to moveTo))
+    suspend fun createLabel(projectId: String, name: String, color: String) =
+        client.run("create_label", args("project_id" to projectId, "name" to name, "color" to color))
+    suspend fun updateLabel(label: TaskLabel) =
+        client.run("update_label", buildJsonObject { put("label", ServerJson.encodeToJsonElement(TaskLabel.serializer(), label)) })
+    suspend fun deleteLabel(id: String) = client.run("delete_label", args("id" to id))
+    suspend fun createModule(projectId: String, name: String, description: String) =
+        client.run("create_module", args("project_id" to projectId, "name" to name, "description" to description))
+    suspend fun updateModule(module: Module) =
+        client.run("update_module", buildJsonObject { put("module", ServerJson.encodeToJsonElement(Module.serializer(), module)) })
+    suspend fun deleteModule(id: String) = client.run("delete_module", args("id" to id))
+    suspend fun createAssignee(name: String, kind: AssigneeKind, color: String) =
+        client.call("create_assignee", args("name" to name, "kind" to kind.wire, "color" to color), Assignee.serializer())
+    suspend fun updateAssignee(assignee: Assignee) =
+        client.run("update_assignee", buildJsonObject { put("assignee", ServerJson.encodeToJsonElement(Assignee.serializer(), assignee)) })
+    suspend fun deleteAssignee(id: String) = client.run("delete_assignee", args("id" to id))
+    suspend fun setAssigneeOrder(ids: List<String>) = client.run("set_assignee_order",
+        buildJsonObject { put("ordered_ids", buildJsonArray { ids.forEach { add(JsonPrimitive(it)) } }) })
+    suspend fun deleteTask(id: String) = client.run("delete_task", args("id" to id))
+
     suspend fun assignees() = client.call("assignees", args("include_archived" to true), ListSerializer(Assignee.serializer()))
     suspend fun setTaskAssignee(id: String, assigneeId: String?) =
         client.call("set_task_assignee", args("task_id" to id, "assignee_id" to assigneeId), TaskItem.serializer())

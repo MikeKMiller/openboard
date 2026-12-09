@@ -28,6 +28,8 @@ data class BoardState(
     val error: String? = null,
     /** Every person and agent, archived ones too, so old items still show who did them. */
     val allAssignees: List<Assignee> = emptyList(),
+    /** Counts the refreshes applied, so screens that load more (archived lists) load again after each. */
+    val loads: Int = 0,
 ) {
     /** The people and agents work can be assigned to now: people first, then agents. */
     val assignees: List<Assignee> get() = allAssignees.filter { !it.archived }.sortedBy { it.kind }
@@ -121,7 +123,7 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
                 var applied = false
                 _state.update {
                     applied = pending.get() == 0 && edits.get() == startedAt
-                    if (applied) it.copy(projects = projects, data = data, allAssignees = assignees, loaded = true) else it
+                    if (applied) it.copy(projects = projects, data = data, allAssignees = assignees, loaded = true, loads = it.loads + 1) else it
                 }
                 if (applied) seenRevision = revision
             }.onFailure { failure ->
@@ -233,6 +235,23 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
     fun add(lane: Lane, title: String, atTop: Boolean = false) {
         if (title.isBlank()) return
         write({ it }) { createTask(lane.id, title.trim(), atTop) }
+    }
+
+    /** A setup change (projects, lanes, labels, modules, people, deleting): sent in order with the rest,
+     *  then everything reloads, so the screens show the server's answer. A refusal shows its message;
+     *  [done] runs only after the server took it. */
+    fun change(work: suspend Api.() -> Unit, done: () -> Unit = {}) {
+        enqueue {
+            try {
+                api.work()
+                done()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                _state.update { it.copy(error = failure.message ?: "The server refused the change.") }
+            }
+            refresh()
+        }
     }
 
     /** Work that needs the server's answer: runs in order with the rest, then hands the result back. */
