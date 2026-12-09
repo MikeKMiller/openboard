@@ -50,7 +50,7 @@ public sealed class SettingsWindow : Window
         foreach (var (tab, glyph) in new[]
         {
             (SettingsTab.General, ""), (SettingsTab.Appearance, ""), (SettingsTab.Sidebar, ""),
-            (SettingsTab.Board, ""), (SettingsTab.Data, ""), (SettingsTab.Icon, ""),
+            (SettingsTab.Board, ""), (SettingsTab.People, "\uE716"), (SettingsTab.Data, ""), (SettingsTab.Icon, ""),
         })
         {
             navigation.MenuItems.Add(new NavigationViewItem { Content = tab.ToString(), Icon = new FontIcon { Glyph = glyph }, Tag = tab }

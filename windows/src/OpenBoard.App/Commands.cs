@@ -140,6 +140,7 @@ public static class Commands
         {
             C("open-task", "Open…", "", VirtualKey.O, Ctrl, HasTask, () => WithTask(model.OpenInSheet)),
             C("rename-task", "Rename", "", VirtualKey.R, CtrlShift, HasTask, () => WithTask(t => model.RenamingTaskId = t.Id)),
+            C("assign-task", "Assign To…", "\uE77B", VirtualKey.A, CtrlShift, () => model.ShowsInspector, shell.OpenAssigneeMenu),
             null,
             C("next-lane", "Move to Next Lane", "", CloseBracket, Ctrl,
                 () => model.SelectedTask is { } t && model.CanMoveTask(t, 1), () => WithTask(t => model.MoveTaskByLanes(t, 1))),

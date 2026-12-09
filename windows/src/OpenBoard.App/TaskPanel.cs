@@ -156,6 +156,7 @@ public sealed class TaskPanel
             Ui.Columns("*,auto", title, saveTitle));
         var properties = Ui.Column(6,
             Property("Status", "", status),
+            Property("Assignee", "\uE77B", assignee),
             Property("Type", "", kind),
             Property("Priority", "", priority),
             Property("Labels", "", labels),
