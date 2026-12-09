@@ -1,6 +1,6 @@
 {
   "format": "openboard",
-  "version": 7,
+  "version": 10,
   "exported_at": 1795042800000,
   "projects": [
     {
@@ -549,7 +549,8 @@
       ],
       "kind": "bug",
       "cycle_id": "178d3bc7-3a3c-52b7-a9ba-8dd40b441ad0",
-      "module_id": "8ba085ae-1ad3-500e-b1f2-37ee12da7352"
+      "module_id": "8ba085ae-1ad3-500e-b1f2-37ee12da7352",
+      "assignee_id": "sample-assignee-mike"
     },
     {
       "id": "c2d21d3e-519f-5514-b675-7b41fb98d0be",
@@ -570,7 +571,8 @@
       ],
       "kind": "feature",
       "cycle_id": "178d3bc7-3a3c-52b7-a9ba-8dd40b441ad0",
-      "module_id": "8ba085ae-1ad3-500e-b1f2-37ee12da7352"
+      "module_id": "8ba085ae-1ad3-500e-b1f2-37ee12da7352",
+      "assignee_id": "sample-assignee-claude"
     },
     {
       "id": "33c6223d-6144-5c70-b8c5-2da3c9819b6a",
@@ -590,7 +592,8 @@
       ],
       "kind": "task",
       "cycle_id": "178d3bc7-3a3c-52b7-a9ba-8dd40b441ad0",
-      "module_id": "23c8157d-420b-585f-afb4-f168aae95f21"
+      "module_id": "23c8157d-420b-585f-afb4-f168aae95f21",
+      "assignee_id": "sample-assignee-mike"
     },
     {
       "id": "18ac93c5-4136-5372-8023-e38b9fb10ea1",
@@ -611,7 +614,8 @@
       ],
       "kind": "feature",
       "cycle_id": "178d3bc7-3a3c-52b7-a9ba-8dd40b441ad0",
-      "module_id": "8ba085ae-1ad3-500e-b1f2-37ee12da7352"
+      "module_id": "8ba085ae-1ad3-500e-b1f2-37ee12da7352",
+      "assignee_id": "sample-assignee-claude"
     },
     {
       "id": "1aa634a8-fd0e-57e4-9838-b360e9183a13",
@@ -631,7 +635,8 @@
       ],
       "kind": "improvement",
       "cycle_id": "178d3bc7-3a3c-52b7-a9ba-8dd40b441ad0",
-      "module_id": "23c8157d-420b-585f-afb4-f168aae95f21"
+      "module_id": "23c8157d-420b-585f-afb4-f168aae95f21",
+      "assignee_id": "sample-assignee-mike"
     },
     {
       "id": "5fab6192-4a34-51d6-80f1-d65fe16eca91",
@@ -651,7 +656,8 @@
       ],
       "kind": "improvement",
       "cycle_id": "178d3bc7-3a3c-52b7-a9ba-8dd40b441ad0",
-      "module_id": "8ba085ae-1ad3-500e-b1f2-37ee12da7352"
+      "module_id": "8ba085ae-1ad3-500e-b1f2-37ee12da7352",
+      "assignee_id": "sample-assignee-claude"
     },
     {
       "id": "0cf95583-ca2b-561d-94e8-abc61c12976d",
@@ -1540,5 +1546,25 @@
       "sort_order": 1
     }
   ],
-  "history": []
+  "history": [],
+  "assignees": [
+    {
+      "id": "sample-assignee-mike",
+      "name": "Mike",
+      "kind": "person",
+      "color": "blue",
+      "icon": "",
+      "archived": false,
+      "sort_order": 0
+    },
+    {
+      "id": "sample-assignee-claude",
+      "name": "Claude",
+      "kind": "agent",
+      "color": "orange",
+      "icon": "",
+      "archived": false,
+      "sort_order": 1
+    }
+  ]
 }

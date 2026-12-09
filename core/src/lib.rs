@@ -16,11 +16,11 @@ mod transfer;
 
 pub use error::CoreError;
 pub use model::{
-    Cycle, Lane, Module, NewProject, Pin, PinKind, Priority, Project, TaskChange, TaskItem, TaskKind, TaskLabel,
-    TaskStatus, ThemeMode,
+    Assignee, AssigneeKind, Cycle, Lane, Module, NewProject, Pin, PinKind, Priority, Project, TaskChange, TaskItem,
+    TaskKind, TaskLabel, TaskStatus, ThemeMode,
 };
 pub use search::SearchResults;
-pub use store::{ProjectStore, with_history_source};
+pub use store::{ProjectStore, with_acting_assignee, with_history_source};
 pub use transfer::{ImportMode, ImportSummary};
 
 /// The `openboard` command, for the app's executable when it starts under that name.

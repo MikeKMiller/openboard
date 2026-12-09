@@ -37,6 +37,7 @@ struct IndexedTask {
     notes: String,
     labels: Vec<String>,
     module: Option<String>,
+    assignee: Option<String>,
 }
 
 impl SearchIndex {
@@ -102,6 +103,10 @@ impl IndexedProject {
         let modules = db::modules(conn, Some(&project.id))?;
         let module_names: HashMap<_, _> =
             modules.iter().map(|module| (module.id.as_str(), module.name.to_lowercase())).collect();
+        let assignees: HashMap<_, _> = db::assignees(conn, true)?
+            .into_iter()
+            .map(|assignee| (assignee.id, assignee.name.to_lowercase()))
+            .collect();
         let tasks = db::tasks_in_project(conn, &project.id)?
             .into_iter()
             .map(|task| IndexedTask {
@@ -110,6 +115,7 @@ impl IndexedProject {
                 notes: task.notes.to_lowercase(),
                 labels: task.label_ids.iter().filter_map(|id| labels.get(id).cloned()).collect(),
                 module: task.module_id.as_deref().and_then(|id| module_names.get(id).cloned()),
+                assignee: task.assignee_id.as_ref().and_then(|id| assignees.get(id).cloned()),
                 task,
             })
             .collect();
@@ -142,6 +148,12 @@ impl IndexedTask {
                 20
             } else if self.labels.iter().any(|label| label.contains(word)) {
                 12
+            } else if self
+                .assignee
+                .as_ref()
+                .is_some_and(|name| name.split_whitespace().any(|part| part.starts_with(word)))
+            {
+                11
             } else if self.module.as_ref().is_some_and(|name| name.contains(word)) {
                 10
             } else if self.notes.contains(word) {

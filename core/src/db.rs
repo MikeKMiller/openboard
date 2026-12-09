@@ -4,8 +4,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::error::CoreError;
 use crate::model::{
-    Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, PinKind, Project, TaskChange, TaskItem, TaskLabel,
-    TaskStatus, suggested_key,
+    Assignee, Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, PinKind, Project, TaskChange, TaskItem,
+    TaskLabel, TaskStatus, suggested_key,
 };
 
 type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -20,6 +20,7 @@ const MIGRATIONS: &[Migration] = &[
     add_task_history,
     add_task_archive,
     add_history_source,
+    add_assignees,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -37,7 +38,8 @@ const LANE_COLUMNS: &str = "id, project_id, name, status, sort_order";
 const TASK_COLUMNS: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.status, t.priority, t.due_date, \
      t.sort_order, t.created_at, t.completed_at, t.number, \
      (SELECT group_concat(tl.label_id, ',') FROM task_label tl WHERE tl.task_id = t.id), \
-     t.kind, t.cycle_id, t.module_id, t.archived_at";
+     t.kind, t.cycle_id, t.module_id, t.archived_at, t.assignee_id";
+const ASSIGNEE_COLUMNS: &str = "id, name, kind, color, icon, archived, sort_order";
 
 pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     // The app and the `openboard` command can write at once; wait for the other instead of failing.
@@ -265,6 +267,27 @@ fn add_task_archive(conn: &Connection) -> Result<(), CoreError> {
 /// History entries name who made them when they came through the server.
 fn add_history_source(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("ALTER TABLE task_change ADD COLUMN source TEXT NOT NULL DEFAULT '';")?;
+    Ok(())
+}
+
+/// People and agents a work item can be assigned to, shared by every project; one per work item.
+fn add_assignees(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        CREATE TABLE assignee (
+            id          TEXT PRIMARY KEY,
+            name        TEXT NOT NULL,
+            kind        TEXT NOT NULL DEFAULT 'person',
+            color       TEXT NOT NULL DEFAULT '',
+            icon        TEXT NOT NULL DEFAULT '',
+            archived    INTEGER NOT NULL DEFAULT 0,
+            sort_order  INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE UNIQUE INDEX assignee_by_name ON assignee (name COLLATE NOCASE);
+        ALTER TABLE task ADD COLUMN assignee_id TEXT REFERENCES assignee(id) ON DELETE SET NULL;
+        CREATE INDEX task_by_assignee ON task (assignee_id);
+        ",
+    )?;
     Ok(())
 }
 
@@ -536,7 +559,69 @@ fn task_from_row(row: &Row) -> rusqlite::Result<TaskItem> {
         cycle_id: row.get(14)?,
         module_id: row.get(15)?,
         archived_at: row.get(16)?,
+        assignee_id: row.get(17)?,
     })
+}
+
+fn assignee_from_row(row: &Row) -> rusqlite::Result<Assignee> {
+    Ok(Assignee {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        kind: row.get(2)?,
+        color: row.get(3)?,
+        icon: row.get(4)?,
+        archived: row.get(5)?,
+        sort_order: row.get(6)?,
+    })
+}
+
+/// Every assignee in menu order; archived ones too when asked.
+pub(crate) fn assignees(conn: &Connection, include_archived: bool) -> Result<Vec<Assignee>, CoreError> {
+    let sql = format!(
+        "SELECT {ASSIGNEE_COLUMNS} FROM assignee WHERE ?1 OR archived = 0 ORDER BY sort_order, name COLLATE NOCASE"
+    );
+    let assignees =
+        conn.prepare_cached(&sql)?.query_map([include_archived], assignee_from_row)?.collect::<Result<_, _>>()?;
+    Ok(assignees)
+}
+
+pub(crate) fn assignee(conn: &Connection, id: &str) -> Result<Assignee, CoreError> {
+    let sql = format!("SELECT {ASSIGNEE_COLUMNS} FROM assignee WHERE id = ?1");
+    conn.query_row(&sql, [id], assignee_from_row).optional()?.ok_or_else(|| CoreError::not_found(id))
+}
+
+/// The assignee with this name, ignoring case, archived or not.
+pub(crate) fn assignee_named(conn: &Connection, name: &str) -> Result<Option<Assignee>, CoreError> {
+    let sql = format!("SELECT {ASSIGNEE_COLUMNS} FROM assignee WHERE name = ?1 COLLATE NOCASE");
+    Ok(conn.query_row(&sql, [name], assignee_from_row).optional()?)
+}
+
+pub(crate) fn upsert_assignee(conn: &Connection, assignee: &Assignee) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO assignee (id, name, kind, color, icon, archived, sort_order) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (id) DO UPDATE SET
+            name = excluded.name, kind = excluded.kind, color = excluded.color, icon = excluded.icon,
+            archived = excluded.archived, sort_order = excluded.sort_order",
+    )?
+    .execute(params![
+        assignee.id,
+        assignee.name,
+        assignee.kind,
+        assignee.color,
+        assignee.icon,
+        assignee.archived,
+        assignee.sort_order
+    ])?;
+    Ok(())
+}
+
+pub(crate) fn next_assignee_order(conn: &Connection) -> Result<i64, CoreError> {
+    Ok(conn.query_row("SELECT coalesce(max(sort_order) + 1, 0) FROM assignee", [], |row| row.get(0))?)
+}
+
+pub(crate) fn set_task_assignee(conn: &Connection, task_id: &str, assignee_id: Option<&str>) -> Result<(), CoreError> {
+    conn.prepare_cached("UPDATE task SET assignee_id = ?2 WHERE id = ?1")?.execute(params![task_id, assignee_id])?;
+    Ok(())
 }
 
 fn cycle_from_row(row: &Row) -> rusqlite::Result<Cycle> {
@@ -885,15 +970,16 @@ pub(crate) fn task(conn: &Connection, id: &str) -> Result<TaskItem, CoreError> {
 pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), CoreError> {
     conn.prepare_cached(
         "INSERT INTO task (id, project_id, lane_id, title, notes, status, priority, due_date, sort_order,
-                           created_at, completed_at, number, kind, cycle_id, module_id, archived_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                           created_at, completed_at, number, kind, cycle_id, module_id, archived_at, assignee_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT (id) DO UPDATE SET
              project_id = excluded.project_id, lane_id = excluded.lane_id, title = excluded.title,
              notes = excluded.notes, status = excluded.status, priority = excluded.priority,
              due_date = excluded.due_date, sort_order = excluded.sort_order,
              created_at = excluded.created_at, completed_at = excluded.completed_at,
              number = excluded.number, kind = excluded.kind, cycle_id = excluded.cycle_id,
-             module_id = excluded.module_id, archived_at = excluded.archived_at",
+             module_id = excluded.module_id, archived_at = excluded.archived_at,
+             assignee_id = excluded.assignee_id",
     )?
     .execute(params![
         task.id,
@@ -911,7 +997,8 @@ pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), Core
         task.kind,
         task.cycle_id,
         task.module_id,
-        task.archived_at
+        task.archived_at,
+        task.assignee_id
     ])?;
     Ok(())
 }

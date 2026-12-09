@@ -21,7 +21,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use openboard_core::{ProjectStore, agent, api, with_history_source};
+use openboard_core::{ProjectStore, agent, api, with_acting_assignee, with_history_source};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use tokio_stream::StreamExt;
@@ -120,7 +120,8 @@ fn refusal(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": { "kind": "unauthorized", "message": message } }))).into_response()
 }
 
-/// Runs store work off the async threads, marking History with the token's name, then tells clients
+/// Runs store work off the async threads, marking History with the token's name and acting as its
+/// assignee ("me"), then tells clients
 /// if it changed anything.
 async fn run<T: Send + 'static>(
     state: &Arc<AppState>,
@@ -129,9 +130,12 @@ async fn run<T: Send + 'static>(
 ) -> T {
     let state_for_work = state.clone();
     let source = token.name.clone();
-    let result = tokio::task::spawn_blocking(move || with_history_source(&source, || work(&state_for_work.store)))
-        .await
-        .expect("store work panicked");
+    let assignee = token.assignee.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        with_history_source(&source, || with_acting_assignee(&assignee, || work(&state_for_work.store)))
+    })
+    .await
+    .expect("store work panicked");
     state.check_for_changes();
     result
 }
@@ -450,6 +454,30 @@ mod tests {
             send(api(), "POST", "/api/v1/tool/list_projects", Some(&setup.reader), Value::Null).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(listed["ok"][0]["key"], "WEB");
+    }
+
+    #[tokio::test]
+    async fn a_token_tied_to_an_assignee_is_me() {
+        let setup = setup();
+        let codex = setup.state.tokens.create_as("Codex", Scope::Agent, "Codex").unwrap().1;
+        setup.state.store.create_assignee("Codex".into(), openboard_core::AssigneeKind::Agent, String::new()).unwrap();
+        let api = || api_router(setup.state.clone());
+        send(api(), "POST", "/api/v1/call/create_project", Some(&setup.app), json!({ "name": "Website" })).await;
+
+        let args = json!({ "project": "WEB", "title": "Mine", "assignee": "me" });
+        let (_, created) = send(api(), "POST", "/api/v1/tool/create_task", Some(&codex), args.clone()).await;
+        assert_eq!(created["ok"]["assignee"], "Codex");
+        let (_, refused) = send(api(), "POST", "/api/v1/tool/create_task", Some(&setup.agent), args).await;
+        assert!(refused["error"]["message"].as_str().unwrap().contains("'me' needs a token tied"), "{refused}");
+
+        let (_, mine) =
+            send(api(), "POST", "/api/v1/tool/list_tasks", Some(&codex), json!({ "project": "WEB", "assignee": "me" }))
+                .await;
+        assert_eq!(mine["ok"][0]["id"], "WEB-1");
+        let (status, people) =
+            send(api(), "POST", "/api/v1/tool/list_assignees", Some(&setup.reader), Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "reading people is reading");
+        assert_eq!(people["ok"][0]["open_tasks"], 1);
     }
 
     #[tokio::test]

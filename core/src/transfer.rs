@@ -6,18 +6,18 @@ use serde::{Deserialize, Serialize};
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem, TaskLabel,
+    Assignee, Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem, TaskLabel,
     normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
-/// version 9 who made each history entry through the server.
+/// version 9 who made each history entry through the server, version 10 assignees.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -53,6 +53,8 @@ struct ExportFile {
     pins: Vec<Pin>,
     #[serde(default)]
     history: Vec<TaskChange>,
+    #[serde(default)]
+    assignees: Vec<Assignee>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -83,6 +85,7 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
                 db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).map(|t| t.id).collect();
             db::task_changes(connection, None)?.into_iter().filter(|c| tasks.contains(&c.task_id)).collect()
         },
+        assignees: db::assignees(connection, true)?,
     };
     serde_json::to_string_pretty(&file).map_err(|error| CoreError::Storage { message: error.to_string() })
 }
@@ -96,7 +99,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     if mode == ImportMode::Replace {
         transaction.execute_batch(
             "DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
-             DELETE FROM lane; DELETE FROM project;",
+             DELETE FROM lane; DELETE FROM project; DELETE FROM assignee;",
         )?;
     }
     for (index, project) in file.projects.iter().enumerate() {
@@ -160,10 +163,26 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
         }
     }
 
+    // Assignees match by name, so "Dana" from another store's export is this store's Dana.
+    let mut assignee_ids = std::collections::HashMap::new();
+    for assignee in &file.assignees {
+        let name = required_text(&assignee.name, "Assignee name")
+            .map_err(|_| CoreError::import("An assignee in the file has no name."))?;
+        let id = match db::assignee_named(&transaction, &name)? {
+            Some(existing) => existing.id,
+            None => {
+                let placed = Assignee { name, sort_order: db::next_assignee_order(&transaction)?, ..assignee.clone() };
+                db::upsert_assignee(&transaction, &placed)?;
+                placed.id
+            }
+        };
+        assignee_ids.insert(assignee.id.clone(), id);
+    }
+
     // Numbered tasks first, so tasks from older files get numbers above every number already in use.
     let (numbered, unnumbered): (Vec<&TaskItem>, Vec<&TaskItem>) = file.tasks.iter().partition(|t| t.number > 0);
     for task in &numbered {
-        place_task(&transaction, task, task.number)?;
+        place_task(&transaction, task, task.number, &assignee_ids)?;
     }
     let project_ids: HashSet<&str> = file.tasks.iter().map(|task| task.project_id.as_str()).collect();
     for project_id in &project_ids {
@@ -171,7 +190,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     }
     for task in &unnumbered {
         let number = db::take_task_number(&transaction, &task.project_id)?;
-        place_task(&transaction, task, number)?;
+        place_task(&transaction, task, number, &assignee_ids)?;
     }
     // History of tasks in the file replaces what the store had for them.
     let with_history: HashSet<&str> = file.history.iter().map(|change| change.task_id.as_str()).collect();
@@ -202,7 +221,12 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     Ok(ImportSummary { projects: file.projects.len() as u32, tasks: file.tasks.len() as u32 })
 }
 
-fn place_task(connection: &Connection, task: &TaskItem, number: i64) -> Result<(), CoreError> {
+fn place_task(
+    connection: &Connection,
+    task: &TaskItem,
+    number: i64,
+    assignee_ids: &std::collections::HashMap<String, String>,
+) -> Result<(), CoreError> {
     if !db::project_exists(connection, &task.project_id)? {
         return Err(CoreError::import(format!(
             "Task '{}' belongs to a project that is not in the file or the store.",
@@ -215,7 +239,12 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64) -> Result<(
         task.cycle_id.clone().filter(|id| db::cycle(connection, id).is_ok_and(|c| in_project(&c.project_id)));
     let module_id =
         task.module_id.clone().filter(|id| db::module(connection, id).is_ok_and(|m| in_project(&m.project_id)));
-    let placed = TaskItem { lane_id: lane.id, number, cycle_id, module_id, ..task.clone() }.with_status(lane.status);
+    // An assignee from the file, else one the store already has (merging its own export back).
+    let assignee_id = task.assignee_id.as_ref().and_then(|id| {
+        assignee_ids.get(id).cloned().or_else(|| db::assignee(connection, id).ok().map(|assignee| assignee.id))
+    });
+    let placed = TaskItem { lane_id: lane.id, number, cycle_id, module_id, assignee_id, ..task.clone() }
+        .with_status(lane.status);
     db::upsert_task(connection, &placed)?;
     let label_ids: Vec<String> = task
         .label_ids
@@ -336,7 +365,12 @@ mod tests {
             .unwrap();
         let module = store.create_module(website.id.clone(), "Launch".into(), "First release".into()).unwrap();
         let homepage = store.tasks(website.id.clone()).unwrap().remove(0);
-        store.update_task(TaskItem { cycle_id: Some(cycle.id), module_id: Some(module.id), ..homepage }).unwrap();
+        store
+            .update_task(TaskItem { cycle_id: Some(cycle.id), module_id: Some(module.id), ..homepage.clone() })
+            .unwrap();
+        let dana = store.create_assignee("Dana".into(), crate::model::AssigneeKind::Person, "teal".into()).unwrap();
+        store.create_assignee("Claude".into(), crate::model::AssigneeKind::Agent, String::new()).unwrap();
+        store.set_task_assignee(homepage.id, Some(dana.id)).unwrap();
         store.create_task(lane(&store, &book.id, TaskStatus::Done).id, "Outline".into(), true).unwrap();
         store.set_project_archived(book.id, true).unwrap();
         store
@@ -365,6 +399,22 @@ mod tests {
 
         assert_eq!(summary, ImportSummary { projects: 2, tasks: 2 });
         assert_eq!(snapshot(&target), snapshot(&source));
+        assert_eq!(target.assignees(true).unwrap(), source.assignees(true).unwrap());
+    }
+
+    #[test]
+    fn assignees_merge_by_name() {
+        let source = seeded_store();
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let own = target.create_assignee("dana".into(), crate::model::AssigneeKind::Person, "red".into()).unwrap();
+
+        target.import_json(source.export_json().unwrap(), ImportMode::Merge).unwrap();
+
+        let assignees = target.assignees(true).unwrap();
+        assert_eq!(assignees.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["dana", "Claude"]);
+        let website = target.projects(false).unwrap().into_iter().find(|p| p.name == "Website").unwrap();
+        let homepage = target.tasks(website.id).unwrap().remove(0);
+        assert_eq!(homepage.assignee_id, Some(own.id), "the file's Dana is the store's dana");
     }
 
     #[test]

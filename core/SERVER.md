@@ -21,12 +21,18 @@ Status: in progress.
 - **Phase 4 built:** `openboard --server <address> --token <token>` (or `OPENBOARD_SERVER` and
   `OPENBOARD_TOKEN`) runs any command, and `openboard mcp`, on the server. The Windows builds of the
   command include it.
+- **Phase 5 built:** assignees in the core (table, `task.assignee_id`, History, export version 10,
+  search), the store methods (`assignees`, `create_assignee`, `update_assignee`, `delete_assignee`,
+  `set_assignee_order`, `set_task_assignee`), the agent tools and command (`assignee` on
+  `create_task`, `update_task`, `list_tasks`, `search_tasks`; `list_assignees`; `--assignee`,
+  `--no-assignee`, `openboard assignees`), and `token create … --as <name>` on the server.
 - **Not built yet:**
   - the rest of phase 3:
     - editing turned off while the server is out of reach
     - rarer actions still wait for one round trip: creating or renaming projects, lanes, labels,
       and modules, import, export
-  - phases 5 and 6: assignees
+  - the rest of phase 5: the "working now" dot (recording when each token was last used)
+  - phase 6: assignees in the Windows app; also in the Android app
   - listing in Community Applications (submitted by the repository owner at ca.unraid.net)
 
 OpenBoard keeps everything in one SQLite file on one machine. This plan moves that file to a small
@@ -234,9 +240,11 @@ in `AGENTS.md`, which gets updated.
   One owner keeps "who is doing this" unambiguous on a card. Several people on one item can be
   added later as a join table if needed.
 - **History:** changing the assignee is recorded like any other field ("Assignee: none → Claude").
+- **Only through `set_task_assignee`:** `update_task` keeps the saved assignee, so an app that
+  doesn't know the field yet (an older Windows or Android build) can't clear it by saving an item.
   Together with the `source` column (section 1), History tells apart "assigned to Claude" from
   "changed by Claude".
-- **Export:** the format gets assignees and `assignee_id`. `VERSION` goes from 8 to 9, and older
+- **Export:** the format gets assignees and `assignee_id`. `VERSION` goes from 9 to 10, and older
   files still import. `samples/sample-data.json` gets a couple of assignees.
 - **Search:** ⌘K / Ctrl K matches assignee names, so typing "Dana" finds Dana's items.
 

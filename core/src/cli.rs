@@ -43,11 +43,13 @@ pub fn run(mut args: Vec<String>) -> i32 {
         Ok(store) => store,
         Err(error) => return fail(&error.to_string()),
     };
-    match command {
+    // On a file, "me" is whoever OPENBOARD_ASSIGNEE names; on a server, the token decides.
+    let me = variable("OPENBOARD_ASSIGNEE").unwrap_or_default();
+    crate::with_acting_assignee(&me, || match command {
         Command::Mcp => serve_mcp(&store),
         Command::Tool(tool, arguments) => print_answer(agent::call(&store, tool, &arguments)),
         Command::Help | Command::Refused(_) => 0,
-    }
+    })
 }
 
 #[cfg(feature = "remote")]

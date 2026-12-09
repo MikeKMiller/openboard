@@ -162,6 +162,67 @@ pub struct Cycle {
     pub sort_order: i64,
 }
 
+/// Whether an assignee is a person or an agent (Claude, Codex, a script). Agents show a robot instead
+/// of initials, and an agent token can be tied to one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum AssigneeKind {
+    #[default]
+    Person,
+    Agent,
+}
+
+impl AssigneeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AssigneeKind::Person => "person",
+            AssigneeKind::Agent => "agent",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "person" => Some(Self::Person),
+            "agent" => Some(Self::Agent),
+            _ => None,
+        }
+    }
+}
+
+impl ToSql for AssigneeKind {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(self.as_str().into())
+    }
+}
+
+impl FromSql for AssigneeKind {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let text = value.as_str()?;
+        Self::parse(text).ok_or_else(|| FromSqlError::Other(format!("unknown assignee kind '{text}'").into()))
+    }
+}
+
+/// Someone a work item can be assigned to: a person or an agent. A name, not an account: nobody signs
+/// in as an assignee. Shared by every project, so "Dana" is one entry everywhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct Assignee {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub kind: AssigneeKind,
+    /// A palette color name, like the project and label colors.
+    #[serde(default)]
+    pub color: String,
+    /// An emoji, or empty: a person then shows initials and an agent a robot.
+    #[serde(default)]
+    pub icon: String,
+    /// Archived assignees keep their work items but leave the menus.
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub sort_order: i64,
+}
+
 /// A larger piece of work inside a project that groups tasks, like an epic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct Module {
@@ -224,6 +285,10 @@ pub struct TaskItem {
     /// When the task was archived: hidden from the board, lists, and search, and kept until restored.
     #[serde(default)]
     pub archived_at: Option<i64>,
+    /// Who is doing it. Changes only through `set_task_assignee`, so clients that don't know the field
+    /// can't clear it by saving the task.
+    #[serde(default)]
+    pub assignee_id: Option<String>,
 }
 
 /// One change to a task, for its history: which field, from what, to what, and when. Values are the
