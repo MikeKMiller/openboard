@@ -387,8 +387,13 @@ impl Args {
             .ok_or_else(|| CoreError::invalid(format!("'{key}' is required.")))
     }
 
+    /// A yes/no field: a JSON boolean (MCP), or "true"/"false" text (`openboard tool … --include_done true`).
     fn flag(&self, key: &str) -> bool {
-        self.0.get(key).and_then(Value::as_bool).unwrap_or(false)
+        match self.0.get(key) {
+            Some(Value::Bool(value)) => *value,
+            Some(Value::String(text)) => matches!(text.trim(), "true" | "yes" | "1"),
+            _ => false,
+        }
     }
 
     fn list(&self, key: &str) -> Option<Vec<String>> {
@@ -1234,7 +1239,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         if let Some(name) = arg.strip_prefix("--") {
             let key = name.replace('-', "_");
             match key.as_str() {
-                "all" | "top" | "yes" | "archived" => {
+                "all" | "top" | "yes" | "archived" | "include_done" => {
                     // `--archived false` restores through `tool update_assignee`.
                     let value = match rest.get(index + 1).map(String::as_str) {
                         Some(word @ ("true" | "false")) => {
@@ -1635,10 +1640,17 @@ mod tests {
             parse_command(&argv("tool|update_label|--project|WEB|--label|Bug|--name|Defect")).unwrap(),
             Command::Tool("update_label", json!({ "project": "WEB", "label": "Bug", "name": "Defect" }))
         );
+        assert_eq!(
+            parse_command(&argv("tool|list_tasks|--project|WEB|--include_done|true")).unwrap(),
+            Command::Tool("list_tasks", json!({ "project": "WEB", "include_done": true }))
+        );
         assert!(parse_command(&argv("tool|drop_everything")).is_err());
         assert!(matches!(parse_command(&argv("tool|delete_task|--id|WEB-1")).unwrap(), Command::Refused(_)));
         let store = store();
         run(&store, "update_project", json!({ "project": "WEB", "index": "0", "theme_intensity": "80" })).unwrap();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Shipped", "status": "done" })).unwrap();
+        let all = run(&store, "list_tasks", json!({ "project": "WEB", "include_done": "true" })).unwrap();
+        assert_eq!(all.as_array().unwrap().len(), 1, "text true counts as true");
     }
 
     #[test]
