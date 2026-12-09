@@ -459,8 +459,12 @@ mod tests {
     #[tokio::test]
     async fn a_token_tied_to_an_assignee_is_me() {
         let setup = setup();
-        let codex = setup.state.tokens.create_as("Codex", Scope::Agent, "Codex").unwrap().1;
-        setup.state.store.create_assignee("Codex".into(), openboard_core::AssigneeKind::Agent, String::new()).unwrap();
+        let made = setup
+            .state
+            .store
+            .create_assignee("Codex".into(), openboard_core::AssigneeKind::Agent, String::new())
+            .unwrap();
+        let codex = setup.state.tokens.create_as("Codex", Scope::Agent, &made.id).unwrap().1;
         let api = || api_router(setup.state.clone());
         send(api(), "POST", "/api/v1/call/create_project", Some(&setup.app), json!({ "name": "Website" })).await;
 
@@ -474,6 +478,12 @@ mod tests {
             send(api(), "POST", "/api/v1/tool/list_tasks", Some(&codex), json!({ "project": "WEB", "assignee": "me" }))
                 .await;
         assert_eq!(mine["ok"][0]["id"], "WEB-1");
+        // Tied by id: a rename keeps the tie.
+        setup.state.store.update_assignee(openboard_core::Assignee { name: "Codex 2".into(), ..made.clone() }).unwrap();
+        let (_, mine) =
+            send(api(), "POST", "/api/v1/tool/list_tasks", Some(&codex), json!({ "project": "WEB", "assignee": "me" }))
+                .await;
+        assert_eq!(mine["ok"][0]["assignee"], "Codex 2");
         let (status, people) =
             send(api(), "POST", "/api/v1/tool/list_assignees", Some(&setup.reader), Value::Null).await;
         assert_eq!(status, StatusCode::OK, "reading people is reading");

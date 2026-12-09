@@ -100,13 +100,10 @@ fn run(settings: &Settings, args: &[String]) -> Result<(), String> {
         ["token", "create", rest @ ..] => {
             let (name, scope, assignee) = token_arguments(rest)?;
             prepare_data(settings)?;
-            let assignee = match assignee {
-                Some(wanted) => tied_assignee(settings, &wanted, scope)?,
-                None => String::new(),
-            };
-            let (token, secret) = settings.tokens().create_as(&name, scope, &assignee)?;
-            let acting =
-                if token.assignee.is_empty() { String::new() } else { format!(", acting as {}", token.assignee) };
+            let assignee = assignee.map(|wanted| tied_assignee(settings, &wanted, scope)).transpose()?;
+            let (assignee_id, assignee_name) = assignee.unzip();
+            let (token, secret) = settings.tokens().create_as(&name, scope, &assignee_id.unwrap_or_default())?;
+            let acting = assignee_name.map(|name| format!(", acting as {name}")).unwrap_or_default();
             println!(
                 "Made a {} token named '{}'{acting}. It won't be shown again:\n\n{secret}\n",
                 token.scope.name(),
@@ -115,9 +112,16 @@ fn run(settings: &Settings, args: &[String]) -> Result<(), String> {
             Ok(())
         }
         ["token", "list"] => {
+            let assignees = open_store(settings).and_then(|store| store.assignees(true).map_err(|e| e.to_string()));
+            let assignees = assignees.unwrap_or_default();
             for token in settings.tokens().list()? {
                 let state = if token.revoked_at.is_some() { "revoked" } else { "live" };
-                let acting = if token.assignee.is_empty() { String::new() } else { format!("  as {}", token.assignee) };
+                let tied = assignees.iter().find(|assignee| assignee.id == token.assignee);
+                let acting = match (token.assignee.is_empty(), tied) {
+                    (true, _) => String::new(),
+                    (false, Some(assignee)) => format!("  as {}", assignee.name),
+                    (false, None) => "  as a deleted assignee".to_string(),
+                };
                 println!("{:<24} {:<11} {state}{acting}", token.name, token.scope.name());
             }
             Ok(())
@@ -167,8 +171,8 @@ fn token_arguments(rest: &[&str]) -> Result<(String, Scope, Option<String>), Str
 }
 
 /// The assignee a new token acts as: the existing one with this name, or a new one (an agent for agent
-/// tokens, a person for app tokens). Returns the name as stored.
-fn tied_assignee(settings: &Settings, wanted: &str, scope: Scope) -> Result<String, String> {
+/// tokens, a person for app tokens). Returns its id, which the token keeps, and its name.
+fn tied_assignee(settings: &Settings, wanted: &str, scope: Scope) -> Result<(String, String), String> {
     let store = open_store(settings)?;
     let wanted = wanted.trim();
     if let Some(found) = store
@@ -177,12 +181,12 @@ fn tied_assignee(settings: &Settings, wanted: &str, scope: Scope) -> Result<Stri
         .into_iter()
         .find(|assignee| assignee.name.eq_ignore_ascii_case(wanted))
     {
-        return Ok(found.name);
+        return Ok((found.id, found.name));
     }
     let kind = if scope == Scope::App { AssigneeKind::Person } else { AssigneeKind::Agent };
     let made = store.create_assignee(wanted.to_string(), kind, String::new()).map_err(|error| error.to_string())?;
     println!("Added {} {} to People.", if kind == AssigneeKind::Agent { "the agent" } else { "the person" }, made.name);
-    Ok(made.name)
+    Ok((made.id, made.name))
 }
 
 fn prepare_data(settings: &Settings) -> Result<(), String> {

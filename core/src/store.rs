@@ -805,10 +805,10 @@ thread_local! {
     static ACTING_ASSIGNEE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
-/// Runs `body` acting as the assignee named `name`: what agents mean by "me" (a server token tied to an
-/// assignee, or `OPENBOARD_ASSIGNEE` for the local command). Empty means no one.
-pub fn with_acting_assignee<T>(name: &str, body: impl FnOnce() -> T) -> T {
-    let previous = ACTING_ASSIGNEE.with(|current| current.replace(name.to_string()));
+/// Runs `body` acting as an assignee, by id (a server token tied to one) or name (`OPENBOARD_ASSIGNEE`
+/// for the local command): what agents mean by "me". Empty means no one.
+pub fn with_acting_assignee<T>(assignee: &str, body: impl FnOnce() -> T) -> T {
+    let previous = ACTING_ASSIGNEE.with(|current| current.replace(assignee.to_string()));
     let result = body();
     ACTING_ASSIGNEE.with(|current| *current.borrow_mut() = previous);
     result

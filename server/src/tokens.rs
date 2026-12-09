@@ -51,7 +51,8 @@ pub struct Token {
     pub created_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked_at: Option<i64>,
-    /// The assignee this token acts as ("me" for its agent), if tied to one.
+    /// The id of the assignee this token acts as ("me" for its agent), if tied to one. An id, so a
+    /// rename keeps the tie.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub assignee: String,
 }
@@ -89,7 +90,7 @@ impl Tokens {
         self.create_as(name, scope, "")
     }
 
-    /// Makes a token that acts as `assignee` ("me" in its agent's calls).
+    /// Makes a token that acts as the assignee with id `assignee` ("me" in its agent's calls).
     pub fn create_as(&self, name: &str, scope: Scope, assignee: &str) -> Result<(Token, String), String> {
         let name = name.trim();
         if name.is_empty() {

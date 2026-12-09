@@ -322,6 +322,15 @@ fn assignee_id(assignees: &[Assignee], name: &str) -> Result<Option<String>, Cor
     }
     let wanted = if name.eq_ignore_ascii_case("me") {
         let acting = crate::store::acting_assignee();
+        // A server token holds the assignee's id, so a rename doesn't break it; the local command
+        // names one.
+        if let Some(me) = assignees.iter().find(|assignee| assignee.id == acting) {
+            return if me.archived {
+                Err(CoreError::invalid(format!("{} is archived. Restore them in People to take work.", me.name)))
+            } else {
+                Ok(Some(me.id.clone()))
+            };
+        }
         if acting.is_empty() {
             return Err(CoreError::invalid(
                 "'me' needs a token tied to an assignee: openboard-server token create \"Claude\" --scope agent --as Claude \
@@ -375,7 +384,7 @@ fn list_assignees(store: &ProjectStore) -> Result<Value, CoreError> {
                     "kind": assignee.kind.as_str(),
                     "open_tasks": open.get(&assignee.id).copied().unwrap_or(0),
                 });
-                if !acting.is_empty() && assignee.name.eq_ignore_ascii_case(&acting) {
+                if !acting.is_empty() && (assignee.id == acting || assignee.name.eq_ignore_ascii_case(&acting)) {
                     value["me"] = json!(true);
                 }
                 value
@@ -497,8 +506,8 @@ fn get_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
 fn search_tasks(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let limit = args.0.get("limit").and_then(Value::as_u64).unwrap_or(20).min(100) as u32;
     let assignee = assignee_filter(store, args)?;
-    // With a filter, look further so the limit counts matching items.
-    let found = store.search(args.required("query")?, if assignee.is_some() { 500 } else { limit })?;
+    // With a filter, rank every match and filter before the limit, so it counts matching items only.
+    let found = store.search(args.required("query")?, if assignee.is_some() { u32::MAX } else { limit })?;
     let projects = store.projects(false)?;
     let mut results = Vec::new();
     for task in found
@@ -979,6 +988,14 @@ mod tests {
         let people = crate::with_acting_assignee("Claude", || run(&store, "list_assignees", json!({})).unwrap());
         assert_eq!(people[1], json!({ "name": "Claude", "kind": "agent", "open_tasks": 1, "me": true }));
         let found = run(&store, "search_tasks", json!({ "query": "claude" })).unwrap();
+        assert_eq!(found[0]["id"], "WEB-2");
+        // The filter applies before the limit: Dana's item ranks below others but is still found.
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Copy edit pass" })).unwrap();
+        run(&store, "update_task", json!({ "id": "WEB-2", "assignee": "Dana" })).unwrap();
+        let top = run(&store, "search_tasks", json!({ "query": "copy", "limit": 1 })).unwrap();
+        assert_eq!(top[0]["id"], "WEB-3", "the unassigned item ranks first");
+        let found = run(&store, "search_tasks", json!({ "query": "copy", "limit": 1, "assignee": "Dana" })).unwrap();
+        assert_eq!(found.as_array().unwrap().len(), 1);
         assert_eq!(found[0]["id"], "WEB-2");
         let history = run(&store, "get_task", json!({ "id": "WEB-2" })).unwrap()["history"].clone();
         assert!(
