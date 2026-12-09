@@ -34,7 +34,13 @@ android {
 
     buildTypes {
         release {
-            if (keystore != null) signingConfig = signingConfigs.getByName("release")
+            if (keystore != null) {
+                signingConfig = signingConfigs.getByName("release")
+            } else if (System.getenv("OPENBOARD_SIGN_WITH_DEBUG_KEY") == "1") {
+                // The release workflow without signing secrets: installable, but each build has a new
+                // key, so a phone can't take the next one as an update without uninstalling first.
+                signingConfig = signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

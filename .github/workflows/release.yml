@@ -8,9 +8,10 @@
 # site's download links point at through releases/latest, so they never change.
 # The Linux app goes beside it the same way: OpenBoard-0.2.0-linux-x86_64.tar.gz and
 # OpenBoard-linux-x86_64.tar.gz. Unpack it and run ./install.sh; the font and icons are inside.
-# Windows: the x64 app goes up as a Velopack release (a Setup.exe, and the update feed the installed
-# app checks), and the arm64 app as a zip. The Windows job doesn't wait for the Mac one:
-# whichever finishes first creates the release, and the other adds to it.
+# Windows: the x64 app goes up as a Velopack release (OpenBoard-win-Setup.exe, a portable zip, and
+# the update feed the installed app checks), and the arm64 app as a zip. Android: OpenBoard-android.apk.
+# No job waits for another: whichever finishes first creates the release and the rest add to it, so
+# one platform's failed build doesn't keep the others off the release.
 name: Release
 
 on:
@@ -51,14 +52,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/*.dmg --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" dist/*.dmg --title "OpenBoard ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag
-          fi
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "OpenBoard ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag || gh release view "$GITHUB_REF_NAME" > /dev/null
+          gh release upload "$GITHUB_REF_NAME" dist/*.dmg --clobber
 
   linux:
-    needs: dmg
     # The oldest Ubuntu with GTK 4.12, so the binary runs on it and everything newer.
     runs-on: ubuntu-24.04
     permissions:
@@ -81,10 +78,11 @@ jobs:
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz
+        run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "OpenBoard ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag || gh release view "$GITHUB_REF_NAME" > /dev/null
+          gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz --clobber
 
   android:
-    needs: dmg
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -98,7 +96,8 @@ jobs:
         with:
           packages: platforms;android-37.1 build-tools;37.0.0
       # Signed with the key in the ANDROID_KEYSTORE secret (base64 of a .jks), so phones take each version
-      # as an update. Without the secret there is no APK on the release.
+      # as an update. Without the secrets it is signed with a throwaway key: it installs, but the next
+      # release needs the old app uninstalled first.
       - name: Build and attach
         env:
           GH_TOKEN: ${{ github.token }}
@@ -107,12 +106,17 @@ jobs:
           OPENBOARD_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           OPENBOARD_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE" ]; then echo "::warning::No ANDROID_KEYSTORE secret: the release has no Android app."; exit 0; fi
-          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/openboard.jks"
-          export OPENBOARD_KEYSTORE="$RUNNER_TEMP/openboard.jks"
-          cd android && ./gradlew --no-daemon assembleRelease -PopenboardVersion="${GITHUB_REF_NAME#v}"
-          cp app/build/outputs/apk/release/app-release.apk ../OpenBoard-android.apk
-          cd .. && gh release upload "$GITHUB_REF_NAME" OpenBoard-android.apk --clobber
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/openboard.jks"
+            export OPENBOARD_KEYSTORE="$RUNNER_TEMP/openboard.jks"
+          else
+            echo "::warning::No ANDROID_KEYSTORE secret: the APK is signed with a throwaway key, so phones can't update it in place."
+            export OPENBOARD_SIGN_WITH_DEBUG_KEY=1
+          fi
+          (cd android && ./gradlew --no-daemon assembleRelease -PopenboardVersion="${GITHUB_REF_NAME#v}")
+          cp android/app/build/outputs/apk/release/app-release.apk OpenBoard-android.apk
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "OpenBoard ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag || gh release view "$GITHUB_REF_NAME" > /dev/null
+          gh release upload "$GITHUB_REF_NAME" OpenBoard-android.apk --clobber
 
   windows:
     runs-on: windows-latest
