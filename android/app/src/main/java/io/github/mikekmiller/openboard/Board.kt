@@ -26,7 +26,12 @@ data class BoardState(
     val loaded: Boolean = false,
     /** A message to show once, then clear with [Board.clearError]. */
     val error: String? = null,
+    /** Every person and agent, archived ones too, so old items still show who did them. */
+    val allAssignees: List<Assignee> = emptyList(),
 ) {
+    /** The people and agents work can be assigned to now: people first, then agents. */
+    val assignees: List<Assignee> get() = allAssignees.filter { !it.archived }.sortedBy { it.kind }
+    fun assigneeOf(task: TaskItem) = task.assigneeId?.let { id -> allAssignees.firstOrNull { it.id == id } }
     fun project(id: String) = projects.firstOrNull { it.id == id }
     fun dataOf(projectId: String) = data[projectId] ?: ProjectData()
     fun task(id: String) = data.values.firstNotNullOfOrNull { project -> project.tasks.firstOrNull { it.id == id } }
@@ -109,14 +114,14 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
             val startedAt = edits.get()
             val revision = client.revision.value
             val loaded = runCatching { loadEverything() }
-            loaded.onSuccess { (projects, data) ->
+            loaded.onSuccess { (projects, data, assignees) ->
                 // Edits made since this refresh began, or still on their way, would be undone by it.
                 // Checked inside the update: an edit lands by counting itself first and then changing
                 // the state, so either this sees its count or the update retries after its change.
                 var applied = false
                 _state.update {
                     applied = pending.get() == 0 && edits.get() == startedAt
-                    if (applied) it.copy(projects = projects, data = data, loaded = true) else it
+                    if (applied) it.copy(projects = projects, data = data, allAssignees = assignees, loaded = true) else it
                 }
                 if (applied) seenRevision = revision
             }.onFailure { failure ->
@@ -127,9 +132,10 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
         }
     }
 
-    private suspend fun loadEverything(): Pair<List<Project>, Map<String, ProjectData>> {
+    private suspend fun loadEverything(): Triple<List<Project>, Map<String, ProjectData>, List<Assignee>> {
         val projects = api.projects()
-        val calls = projects.flatMap { project ->
+        // The people and agents first, then each project's lanes, labels, modules, and work items.
+        val calls = listOf("assignees" to Api.args("include_archived" to true)) + projects.flatMap { project ->
             val args = Api.args("project_id" to project.id)
             listOf("lanes" to args, "labels" to args, "modules" to args, "tasks" to args)
         }
@@ -138,13 +144,13 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
             answers[index].map { decode(it, serializer) }.getOrDefault(emptyList())
         val data = projects.mapIndexed { i, project ->
             project.id to ProjectData(
-                lanes = list(i * 4, Lane.serializer()),
-                labels = list(i * 4 + 1, TaskLabel.serializer()),
-                modules = list(i * 4 + 2, Module.serializer()),
-                tasks = list(i * 4 + 3, TaskItem.serializer()),
+                lanes = list(1 + i * 4, Lane.serializer()),
+                labels = list(1 + i * 4 + 1, TaskLabel.serializer()),
+                modules = list(1 + i * 4 + 2, Module.serializer()),
+                tasks = list(1 + i * 4 + 3, TaskItem.serializer()),
             )
         }.toMap()
-        return projects to data
+        return Triple(projects, data, list(0, Assignee.serializer()))
     }
 
     private fun <T> decode(element: JsonElement, serializer: KSerializer<T>): List<T> =
@@ -208,6 +214,14 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
     fun setLabels(task: TaskItem, labelIds: List<String>) {
         write({ state -> changeTasks(state, task.projectId) { tasks -> tasks.map { if (it.id == task.id) it.copy(labelIds = labelIds) else it } } }) {
             setTaskLabels(task.id, labelIds)
+        }
+    }
+
+    /** Assigns the work item to someone, or no one with null; shows at once and sends after. */
+    fun setAssignee(task: TaskItem, assigneeId: String?) {
+        if (task.assigneeId == assigneeId) return
+        write({ state -> changeTasks(state, task.projectId) { tasks -> tasks.map { if (it.id == task.id) it.copy(assigneeId = assigneeId) else it } } }) {
+            setTaskAssignee(task.id, assigneeId)
         }
     }
 

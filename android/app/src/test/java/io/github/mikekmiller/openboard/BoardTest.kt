@@ -215,6 +215,33 @@ class BoardTest {
     }
 
     @Test
+    fun assigningShowsAtOnceAndSavingKeepsTheAssignee() = runBlocking<Unit> {
+        val made = project()
+        val dana = server.client().call("create_assignee", Api.args("name" to "Dana", "kind" to "person", "color" to "teal"), Assignee.serializer())
+        val claude = server.client().call("create_assignee", Api.args("name" to "Claude", "kind" to "agent", "color" to ""), Assignee.serializer())
+        val board = board().apply { start() }
+        val lane = until(board, "the lanes") { it.dataOf(made.id).lanes.isNotEmpty() && it.allAssignees.size == 2 }.dataOf(made.id).lanes.first()
+        assertEquals(listOf("Dana", "Claude"), board.state.value.assignees.map { it.name })
+        assertEquals("D", dana.initials)
+
+        board.add(lane, "Fix")
+        val task = until(board, "the item") { it.dataOf(made.id).tasks.isNotEmpty() }.dataOf(made.id).tasks.single()
+        board.setAssignee(task, claude.id)
+        assertEquals("Claude", board.state.value.assigneeOf(board.state.value.task(task.id)!!)?.name)
+        // Saving other fields sends the whole item; the assignee stays.
+        board.edit(task.id) { it.copy(title = "Fix it") }
+        board.settle()
+        val saved = server.client().call("tasks", Api.args("project_id" to made.id), kotlinx.serialization.builtins.ListSerializer(TaskItem.serializer())).single()
+        assertEquals(claude.id, saved.assigneeId)
+        assertEquals("Fix it", saved.title)
+        assertTrue(Api(server.client()).history(task.id).any { it.field == "assignee" && it.newValue == "Claude" })
+
+        board.setAssignee(board.state.value.task(task.id)!!, null)
+        board.settle()
+        assertNull(server.client().call("tasks", Api.args("project_id" to made.id), kotlinx.serialization.builtins.ListSerializer(TaskItem.serializer())).single().assigneeId)
+    }
+
+    @Test
     fun blankTitlesAreNotSaved() = runBlocking<Unit> {
         val made = project()
         val board = board().apply { start() }
