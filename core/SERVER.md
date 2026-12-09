@@ -18,15 +18,14 @@ Status: in progress.
   - Changes elsewhere show within a second.
   - A bar says when the server can't be reached.
   - The C# tests and the Windows UI tests run against a real `openboard-server`.
+- **Phase 4 built:** `openboard --server <address> --token <token>` (or `OPENBOARD_SERVER` and
+  `OPENBOARD_TOKEN`) runs any command, and `openboard mcp`, on the server. The Windows builds of the
+  command include it.
 - **Not built yet:**
   - the rest of phase 3:
     - editing turned off while the server is out of reach
-    - a UI test run in server mode
     - rarer actions still wait for one round trip: creating or renaming projects, lanes, labels,
       and modules, import, export
-  - the `openboard` command bundled with the Windows app still works only on a file; phase 4
-    points it at the server
-  - phase 4: `openboard --server`
   - phases 5 and 6: assignees
   - listing in Community Applications (submitted by the repository owner at ca.unraid.net)
 

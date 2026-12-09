@@ -64,6 +64,9 @@ public static class ProjectSettingsDialog
         var newName = new TextBox { PlaceholderText = "New label" }.Id("project-settings-new-label");
         var newDot = ColorButton(() => newColor, color => newColor = color);
         Button add = new Button { Content = "Add" }.Id("project-settings-add-label");
+        // Made once and moved to the end of the list on each render: an element can't be added to a second
+        // parent, so building a new row around these each time threw "No installed components were detected".
+        var newRow = Ui.Columns("auto,*,auto", newDot.Margin(0, 0, 8, 0), newName, add.Margin(6, 0, 0, 0));
         void AddLabel()
         {
             if (newName.Text.Trim().Length == 0) return;
@@ -106,7 +109,7 @@ public static class ProjectSettingsDialog
                 }, 12).Id($"label-delete-{label.Name}");
                 labels.Children.Add(Ui.Columns("auto,*,auto", dot.Margin(0, 0, 8, 0), field, delete.Margin(6, 0, 0, 0)));
             }
-            labels.Children.Add(Ui.Columns("auto,*,auto", newDot.Margin(0, 0, 8, 0), newName, add.Margin(6, 0, 0, 0)));
+            labels.Children.Add(newRow);
         }
         RenderLabels();
 

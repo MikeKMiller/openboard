@@ -104,6 +104,16 @@ claude mcp add --transport http openboard https://mcp.example.com/mcp \
   --header "Authorization: Bearer obt_..."
 ```
 
+Agents on a PC can also use the `openboard` command that comes with the Windows app
+(`bin\openboard.exe`), pointed at the server:
+
+```powershell
+$env:OPENBOARD_SERVER = "http://openboard.internal:8410"
+$env:OPENBOARD_TOKEN = "obt_..."
+openboard tasks WEB
+claude mcp add openboard -- openboard mcp      # MCP over stdio, on the server
+```
+
 Agents use the same names and rules as the app (`WEB-12`, lane and label names) and archive instead
 of delete. `agent-read` tokens can only read. The guide agents receive is the first half of
 [AGENTS.md](AGENTS.md).

@@ -228,6 +228,14 @@ public sealed partial class AppModel
 
     private ProjectData? Cached(string projectId) => cache.GetValueOrDefault(projectId);
 
+    /// <summary>Puts a label change the server has accepted into what the window shows, before the refresh
+    /// that follows brings the same.</summary>
+    private void ChangeLabelsLocally(string projectId, Func<IEnumerable<TaskLabel>, IEnumerable<TaskLabel>> change)
+    {
+        if (cache.TryGetValue(projectId, out var data)) cache[projectId] = data with { Labels = change(data.Labels).ToList() };
+        if (destination.ProjectId == projectId) Labels = change(Labels).ToList();
+    }
+
     /// <summary>Shows a work item in its new lane and place before the server has it.</summary>
     private void MoveLocally(string taskId, Lane lane, int index)
     {

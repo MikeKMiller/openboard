@@ -11,7 +11,11 @@ use crate::ProjectStore;
 use crate::agent::{self, Command};
 
 /// Runs one command line (the arguments after the program name) and returns its exit status.
+/// With a server (`--server`, or `OPENBOARD_SERVER`) every tool runs there, with its token
+/// (`--token`, or `OPENBOARD_TOKEN`); otherwise on the store file.
 pub fn run(mut args: Vec<String>) -> i32 {
+    let server = take_option(&mut args, "--server").or_else(|| variable("OPENBOARD_SERVER"));
+    let token = take_option(&mut args, "--token").or_else(|| variable("OPENBOARD_TOKEN"));
     let store_path = take_store_option(&mut args)
         .or_else(|| std::env::var("OPENBOARD_STORE").ok().filter(|path| !path.is_empty()))
         .unwrap_or_else(default_store);
@@ -28,6 +32,9 @@ pub fn run(mut args: Vec<String>) -> i32 {
         Command::Refused(message) => return fail(&message),
         _ => {}
     }
+    if let Some(server) = server {
+        return run_on_server(&server, &token.unwrap_or_default(), command);
+    }
     // The app creates the store; an agent pointed at a missing file is most likely a typo.
     if !std::path::Path::new(&store_path).exists() {
         return fail(&format!("No OpenBoard data at {store_path}. Open the app once, or pass --store <path>."));
@@ -38,19 +45,52 @@ pub fn run(mut args: Vec<String>) -> i32 {
     };
     match command {
         Command::Mcp => serve_mcp(&store),
-        Command::Tool(tool, arguments) => match agent::call(&store, tool, &arguments) {
-            Ok(value) => {
-                println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
-                0
-            }
-            Err(error) => fail(&error.to_string()),
-        },
+        Command::Tool(tool, arguments) => print_answer(agent::call(&store, tool, &arguments)),
         Command::Help | Command::Refused(_) => 0,
+    }
+}
+
+#[cfg(feature = "remote")]
+fn run_on_server(address: &str, token: &str, command: Command) -> i32 {
+    let server = match crate::remote::Server::new(address, token) {
+        Ok(server) => server,
+        Err(error) => return fail(&error.to_string()),
+    };
+    match command {
+        Command::Mcp => {
+            // An agent-read token gets the read-only tools, as on the server's own MCP endpoint.
+            let info = match server.info() {
+                Ok(info) => info,
+                Err(error) => return fail(&error.to_string()),
+            };
+            serve_mcp_with(info.scope == "agent-read", &|tool, args| server.call(tool, args))
+        }
+        Command::Tool(tool, arguments) => print_answer(server.call(tool, &arguments)),
+        Command::Help | Command::Refused(_) => 0,
+    }
+}
+
+#[cfg(not(feature = "remote"))]
+fn run_on_server(_address: &str, _token: &str, _command: Command) -> i32 {
+    fail("This openboard works only on a store file. The one that comes with OpenBoard for Windows reaches a server.")
+}
+
+fn print_answer(answer: Result<Value, crate::CoreError>) -> i32 {
+    match answer {
+        Ok(value) => {
+            println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+            0
+        }
+        Err(error) => fail(&error.to_string()),
     }
 }
 
 /// MCP over stdio: one JSON-RPC message per line in, one per line out.
 fn serve_mcp(store: &std::sync::Arc<ProjectStore>) -> i32 {
+    serve_mcp_with(false, &|tool, args| agent::call(store, tool, args))
+}
+
+fn serve_mcp_with(read_only: bool, run: &dyn Fn(&str, &Value) -> Result<Value, crate::CoreError>) -> i32 {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     for line in stdin.lock().lines() {
@@ -59,7 +99,7 @@ fn serve_mcp(store: &std::sync::Arc<ProjectStore>) -> i32 {
             continue;
         }
         let answer = match serde_json::from_str::<Value>(&line) {
-            Ok(message) => agent::handle_mcp(store, &message),
+            Ok(message) => agent::answer_mcp(&message, read_only, run),
             Err(error) => Some(serde_json::json!({
                 "jsonrpc": "2.0", "id": null,
                 "error": { "code": -32700, "message": format!("Parse error: {error}") }
@@ -75,9 +115,18 @@ fn serve_mcp(store: &std::sync::Arc<ProjectStore>) -> i32 {
 }
 
 fn take_store_option(args: &mut Vec<String>) -> Option<String> {
-    let index = args.iter().position(|arg| arg == "--store")?;
+    take_option(args, "--store")
+}
+
+/// Takes `--flag value` out of the arguments, wherever it is.
+fn take_option(args: &mut Vec<String>, flag: &str) -> Option<String> {
+    let index = args.iter().position(|arg| arg == flag)?;
     args.remove(index);
     (index < args.len()).then(|| args.remove(index))
+}
+
+fn variable(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.trim().is_empty())
 }
 
 /// The store the app and the command share when no other path is given.

@@ -96,6 +96,18 @@ claude mcp add --transport http openboard https://mcp.example.com/mcp \
   --header "Authorization: Bearer obt_..."
 ```
 
+Or, on a PC inside Pangolin, the `openboard` command that comes with the Windows app runs any command
+on the server, and serves MCP over stdio from there:
+
+```
+set OPENBOARD_SERVER=http://openboard.internal:8410
+set OPENBOARD_TOKEN=obt_...
+openboard tasks WEB
+openboard mcp
+```
+
+(`--server` and `--token` work too.)
+
 What agents can do:
 - **`agent` tokens:** list, read, search, create, change, archive, and restore work items. There is
   no delete tool.
