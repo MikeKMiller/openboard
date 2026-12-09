@@ -28,6 +28,10 @@ Status: in progress.
   `--no-assignee`, `openboard assignees`), and `token create … --as <name>` on the server.
 - **Phase 6 in the Windows app:** avatars on cards and List rows, the task panel's Assignee menu,
   Filters › Assignee, Settings › People, and Task › Assign To… (Ctrl+Shift+A).
+- **Agents set up everything the app can:** projects (create, change, archive, restore, reorder),
+  lanes, labels, and modules (add, change, reorder, delete), and people and agents (add, change,
+  archive), as MCP tools and through `openboard tool <name>`. Deleting work items and projects stays
+  out of reach: agents archive.
 - **Not built yet:**
   - the rest of phase 3:
     - editing turned off while the server is out of reach
@@ -265,8 +269,8 @@ in `AGENTS.md`, which gets updated.
   - A new tool, `list_assignees`.
   - On the command line: `--assignee "Dana"`, `--no-assignee`, `openboard tasks WEB --assignee
     me`.
-- **Agents can't create assignees,** as with labels and modules. An unknown name is refused, and the
-  reply lists the real ones. That way a typo can't create a new "person".
+- **Agents add people and agents only on purpose,** with `create_assignee`: naming an unknown
+  assignee anywhere else is refused with the list of real ones, so a typo can't create a new "person".
 - **People never get a token** unless you choose to tie one to them later, the same way as agents.
 
 ### Seeing who is doing what (Windows app)

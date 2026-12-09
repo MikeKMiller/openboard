@@ -35,8 +35,9 @@ token, and every change records who made it.
 - **The Windows and Android apps** keep no data of their own. It connects to the server at start, shows changes
   from other devices and agents within a second, and shows your edits at once while it sends them.
 - **Agents** (Claude, Codex, any MCP client) use the server's MCP endpoint with their own token.
-  They can list, create, change, archive, and restore work items, never delete, and each change
-  they make is named in the work item's history.
+  They can do what you can in the app: work items, projects, lanes, labels, modules, and people.
+  They archive instead of deleting work items and projects, and each change they make is named in
+  the work item's history.
 
 ## Features
 
