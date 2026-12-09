@@ -60,6 +60,41 @@ private sealed interface Editing {
     data object DeleteProject : Editing
 }
 
+/** [Editing] as a saveable string (what it is, and the id of what it's on), so an open dialog and its draft survive rotation. */
+private fun Editing.key(): String = when (this) {
+    Editing.Project -> "project"
+    Editing.NewLane -> "newLane"
+    is Editing.RenameLane -> "renameLane:${lane.id}"
+    is Editing.DeleteLane -> "deleteLane:${lane.id}"
+    Editing.NewLabel -> "newLabel"
+    is Editing.Label -> "label:${label.id}"
+    is Editing.DeleteLabel -> "deleteLabel:${label.id}"
+    Editing.NewModule -> "newModule"
+    is Editing.Module -> "module:${module.id}"
+    is Editing.DeleteModule -> "deleteModule:${module.id}"
+    Editing.DeleteProject -> "deleteProject"
+}
+
+/** The [Editing] a [key] names, found in the project as it is now; null once what it was on is gone. */
+private fun editingOf(key: String, data: io.github.mikekmiller.openboard.ProjectData): Editing? {
+    val kind = key.substringBefore(':')
+    val id = key.substringAfter(':', "")
+    return when (kind) {
+        "project" -> Editing.Project
+        "newLane" -> Editing.NewLane
+        "renameLane" -> data.lanes.firstOrNull { it.id == id }?.let { Editing.RenameLane(it) }
+        "deleteLane" -> data.lanes.firstOrNull { it.id == id }?.let { Editing.DeleteLane(it) }
+        "newLabel" -> Editing.NewLabel
+        "label" -> data.labels.firstOrNull { it.id == id }?.let { Editing.Label(it) }
+        "deleteLabel" -> data.labels.firstOrNull { it.id == id }?.let { Editing.DeleteLabel(it) }
+        "newModule" -> Editing.NewModule
+        "module" -> data.modules.firstOrNull { it.id == id }?.let { Editing.Module(it) }
+        "deleteModule" -> data.modules.firstOrNull { it.id == id }?.let { Editing.DeleteModule(it) }
+        "deleteProject" -> Editing.DeleteProject
+        else -> null
+    }
+}
+
 /** Everything about one project, as the desktop's Project Settings has it: its details, lanes,
  *  labels, and modules, and archiving or deleting it. Changes go to the server and show when it answers. */
 @Composable
@@ -68,7 +103,9 @@ fun ProjectSettingsScreen(model: AppViewModel, session: Session, projectId: Stri
     val board = session.board
     val project = state.project(projectId)
     val data = state.dataOf(projectId)
-    var editing by remember { mutableStateOf<Editing?>(null) }
+    var editingKey by rememberSaveable(projectId) { mutableStateOf<String?>(null) }
+    val editing = editingKey?.let { editingOf(it, data) }
+    fun edit(what: Editing?) { editingKey = what?.key() }
 
     Screen(
         session,
@@ -81,7 +118,7 @@ fun ProjectSettingsScreen(model: AppViewModel, session: Session, projectId: Stri
             return@Screen
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            SectionTitle("Project", "Edit") { editing = Editing.Project }
+            SectionTitle("Project", "Edit") { edit(Editing.Project) }
             Item(
                 leadingContent = { ProjectIcon(project) },
                 headlineContent = { Text(project.name) },
@@ -92,7 +129,7 @@ fun ProjectSettingsScreen(model: AppViewModel, session: Session, projectId: Stri
                     modifier = Modifier.padding(horizontal = 16.dp))
             }
 
-            SectionTitle("Lanes", "Add") { editing = Editing.NewLane }
+            SectionTitle("Lanes", "Add") { edit(Editing.NewLane) }
             val board_ = data.lanes.filter { it.status != TaskStatus.Backlog }
             data.lanes.forEach { lane ->
                 val count = data.tasks.count { it.laneId == lane.id }
@@ -107,19 +144,19 @@ fun ProjectSettingsScreen(model: AppViewModel, session: Session, projectId: Stri
                     trailingContent = {
                         val backlog = lane.status == TaskStatus.Backlog
                         RowMenu("Lane ${lane.name}", listOf(
-                            "Rename" to { editing = Editing.RenameLane(lane) },
+                            "Rename" to { edit(Editing.RenameLane(lane)) },
                             "Status: To Do" to (if (!backlog && lane.status != TaskStatus.Todo) ({ board.change({ setLaneStatus(lane.id, TaskStatus.Todo) }) }) else null),
                             "Status: In Progress" to (if (!backlog && lane.status != TaskStatus.Doing) ({ board.change({ setLaneStatus(lane.id, TaskStatus.Doing) }) }) else null),
                             "Status: Done" to (if (!backlog && lane.status != TaskStatus.Done) ({ board.change({ setLaneStatus(lane.id, TaskStatus.Done) }) }) else null),
                             "Move left" to (if (!backlog && place > 0) ({ board.change({ moveLane(lane.id, place - 1) }) }) else null),
                             "Move right" to (if (!backlog && place < board_.lastIndex) ({ board.change({ moveLane(lane.id, place + 1) }) }) else null),
-                            "Delete…" to (if (!backlog) ({ editing = Editing.DeleteLane(lane) }) else null),
+                            "Delete…" to (if (!backlog) ({ edit(Editing.DeleteLane(lane)) }) else null),
                         ))
                     },
                 )
             }
 
-            SectionTitle("Labels", "Add") { editing = Editing.NewLabel }
+            SectionTitle("Labels", "Add") { edit(Editing.NewLabel) }
             if (data.labels.isEmpty()) Hint("No labels yet.")
             data.labels.forEach { label ->
                 Item(
@@ -127,14 +164,14 @@ fun ProjectSettingsScreen(model: AppViewModel, session: Session, projectId: Stri
                     headlineContent = { Text(label.name) },
                     trailingContent = {
                         RowMenu("Label ${label.name}", listOf(
-                            "Edit" to { editing = Editing.Label(label) },
-                            "Delete…" to { editing = Editing.DeleteLabel(label) },
+                            "Edit" to { edit(Editing.Label(label)) },
+                            "Delete…" to { edit(Editing.DeleteLabel(label)) },
                         ))
                     },
                 )
             }
 
-            SectionTitle("Modules", "Add") { editing = Editing.NewModule }
+            SectionTitle("Modules", "Add") { edit(Editing.NewModule) }
             if (data.modules.isEmpty()) Hint("No modules yet.")
             data.modules.forEach { module ->
                 val count = data.tasks.count { it.moduleId == module.id }
@@ -143,8 +180,8 @@ fun ProjectSettingsScreen(model: AppViewModel, session: Session, projectId: Stri
                     supportingContent = { Text(listOfNotNull(module.description.ifBlank { null }, if (count == 1) "1 item" else "$count items").joinToString(" · ")) },
                     trailingContent = {
                         RowMenu("Module ${module.name}", listOf(
-                            "Edit" to { editing = Editing.Module(module) },
-                            "Delete…" to { editing = Editing.DeleteModule(module) },
+                            "Edit" to { edit(Editing.Module(module)) },
+                            "Delete…" to { edit(Editing.DeleteModule(module)) },
                         ))
                     },
                 )
@@ -156,13 +193,13 @@ fun ProjectSettingsScreen(model: AppViewModel, session: Session, projectId: Stri
                     board.change({ setProjectArchived(project.id, true) }) { model.backTo(Route.Projects) }
                 }) { Text("Archive project") }
                 Spacer(Modifier.size(8.dp))
-                OutlinedButton(onClick = { editing = Editing.DeleteProject }) { Text("Delete…", color = MaterialTheme.colorScheme.error) }
+                OutlinedButton(onClick = { edit(Editing.DeleteProject) }) { Text("Delete…", color = MaterialTheme.colorScheme.error) }
             }
             Spacer(Modifier.height(32.dp))
         }
     }
 
-    val close = { editing = null }
+    val close = { edit(null) }
     when (val now = editing) {
         null -> {}
         Editing.Project -> project?.let { ProjectDialog(it, onDismiss = close) { edited -> board.change({ updateProject(edited) }); close() } }
@@ -236,10 +273,11 @@ private fun LaneDialog(lane: Lane?, onDismiss: () -> Unit, onSave: (String, Task
 @Composable
 private fun DeleteLaneDialog(lane: Lane, lanes: List<Lane>, onDismiss: () -> Unit, onDelete: (Lane) -> Unit) {
     val others = lanes.filter { it.id != lane.id }
-    var target by remember { mutableStateOf(others.firstOrNull { it.status == lane.status } ?: others.firstOrNull()) }
+    var targetId by rememberSaveable(lane.id) { mutableStateOf((others.firstOrNull { it.status == lane.status } ?: others.firstOrNull())?.id) }
+    val target = others.firstOrNull { it.id == targetId }
     FormDialog("Delete ${lane.name}?", "Delete", target != null, onDismiss, { target?.let(onDelete) }) {
         Text("Its work items move to another lane.")
-        Choice("Move them to", target?.name ?: "", others.map { it.name }) { target = others[it] }
+        Choice("Move them to", target?.name ?: "", others.map { it.name }) { targetId = others[it].id }
     }
 }
 

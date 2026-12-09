@@ -37,10 +37,13 @@ import io.github.mikekmiller.openboard.TaskStatus
 fun PeopleScreen(model: AppViewModel, session: Session) {
     val state by session.board.state.collectAsStateWithLifecycle()
     val board = session.board
-    var editing by remember { mutableStateOf<Assignee?>(null) }
-    var adding by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf<Assignee?>(null) }
+    // Saveable, with ids for what's open, so a dialog and its draft survive rotation.
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
     val all = state.allAssignees
+    val editing = all.firstOrNull { it.id == editingId }
+    val deleting = all.firstOrNull { it.id == deletingId }
 
     Screen(
         session,
@@ -65,11 +68,11 @@ fun PeopleScreen(model: AppViewModel, session: Session) {
                     },
                     trailingContent = {
                         RowMenu(person.name, listOf(
-                            "Edit" to { editing = person },
+                            "Edit" to { editingId = person.id },
                             (if (person.archived) "Restore" else "Archive") to { board.change({ updateAssignee(person.copy(archived = !person.archived)) }) },
                             "Move up" to (if (index > 0) ({ board.change({ setAssigneeOrder(all.map { it.id }.toMutableList().apply { add(index - 1, removeAt(index)) }) }) }) else null),
                             "Move down" to (if (index < all.lastIndex) ({ board.change({ setAssigneeOrder(all.map { it.id }.toMutableList().apply { add(index + 1, removeAt(index)) }) }) }) else null),
-                            "Delete…" to { deleting = person },
+                            "Delete…" to { deletingId = person.id },
                         ))
                     },
                 )
@@ -85,14 +88,14 @@ fun PeopleScreen(model: AppViewModel, session: Session) {
         adding = false
     }
     editing?.let { person ->
-        PersonDialog(person, onDismiss = { editing = null }) { name, kind, color, icon ->
+        PersonDialog(person, onDismiss = { editingId = null }) { name, kind, color, icon ->
             board.change({ updateAssignee(person.copy(name = name, kind = kind, color = color, icon = icon)) })
-            editing = null
+            editingId = null
         }
     }
     deleting?.let { person ->
-        ConfirmDialog("Delete ${person.name}?", "Their work items become unassigned. Archive keeps them assigned instead.", "Delete", { deleting = null }) {
-            board.change({ deleteAssignee(person.id) }); deleting = null
+        ConfirmDialog("Delete ${person.name}?", "Their work items become unassigned. Archive keeps them assigned instead.", "Delete", { deletingId = null }) {
+            board.change({ deleteAssignee(person.id) }); deletingId = null
         }
     }
 }
@@ -118,7 +121,8 @@ fun ArchivedProjectsScreen(model: AppViewModel, session: Session) {
     val state by session.board.state.collectAsStateWithLifecycle()
     val board = session.board
     var archived by remember { mutableStateOf<List<Project>?>(null) }
-    var deleting by remember { mutableStateOf<Project?>(null) }
+    var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val deleting = archived?.firstOrNull { it.id == deletingId }
     // Reload after every refresh: a change here, or on another device, archived projects included.
     LaunchedEffect(state.loads) {
         board.ask({ allProjects().filter { it.archived } }) { result -> result.onSuccess { archived = it } }
@@ -143,7 +147,7 @@ fun ArchivedProjectsScreen(model: AppViewModel, session: Session) {
                     trailingContent = {
                         RowMenu(project.name, listOf(
                             "Restore" to { board.change({ setProjectArchived(project.id, false) }) },
-                            "Delete…" to { deleting = project },
+                            "Delete…" to { deletingId = project.id },
                         ))
                     },
                 )
@@ -151,8 +155,8 @@ fun ArchivedProjectsScreen(model: AppViewModel, session: Session) {
         }
     }
     deleting?.let { project ->
-        ConfirmDialog("Delete ${project.name}?", "Every work item in it, with its history, is deleted for good.", "Delete", { deleting = null }) {
-            board.change({ deleteProject(project.id) }) { archived = archived?.filter { it.id != project.id } }; deleting = null
+        ConfirmDialog("Delete ${project.name}?", "Every work item in it, with its history, is deleted for good.", "Delete", { deletingId = null }) {
+            board.change({ deleteProject(project.id) }) { archived = archived?.filter { it.id != project.id } }; deletingId = null
         }
     }
 }
@@ -163,7 +167,8 @@ fun ArchivedItemsScreen(model: AppViewModel, session: Session, projectId: String
     val state by session.board.state.collectAsStateWithLifecycle()
     val board = session.board
     var items by remember { mutableStateOf<List<TaskItem>?>(null) }
-    var deleting by remember { mutableStateOf<TaskItem?>(null) }
+    var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val deleting = items?.firstOrNull { it.id == deletingId }
     LaunchedEffect(state.loads) {
         board.ask({ archivedTasks(projectId) }) { result -> result.onSuccess { items = it } }
     }
@@ -187,7 +192,7 @@ fun ArchivedItemsScreen(model: AppViewModel, session: Session, projectId: String
                     trailingContent = {
                         RowMenu(task.title, listOf(
                             "Restore" to { board.change({ restoreTask(task.id) }) },
-                            "Delete…" to { deleting = task },
+                            "Delete…" to { deletingId = task.id },
                         ))
                     },
                 )
@@ -195,8 +200,8 @@ fun ArchivedItemsScreen(model: AppViewModel, session: Session, projectId: String
         }
     }
     deleting?.let { task ->
-        ConfirmDialog("Delete ${state.identifier(task)}?", "It's deleted for good, with its history.", "Delete", { deleting = null }) {
-            board.change({ deleteTask(task.id) }) { items = items?.filter { it.id != task.id } }; deleting = null
+        ConfirmDialog("Delete ${state.identifier(task)}?", "It's deleted for good, with its history.", "Delete", { deletingId = null }) {
+            board.change({ deleteTask(task.id) }) { items = items?.filter { it.id != task.id } }; deletingId = null
         }
     }
 }

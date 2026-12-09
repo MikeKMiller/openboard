@@ -92,7 +92,7 @@ fun TaskScreen(model: AppViewModel, session: Session, taskId: String) {
     }
     DisposableEffect(taskId) { onDispose { save() } }
 
-    var deleting by remember { mutableStateOf(false) }
+    var deleting by rememberSaveable { mutableStateOf(false) }
     if (deleting && task != null) {
         ConfirmDialog("Delete ${state.identifier(task)}?", "It's deleted for good, with its history. Archive keeps it instead.", "Delete", { deleting = false }) {
             deleting = false

@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,8 +48,10 @@ fun ProjectsScreen(model: AppViewModel, session: Session) {
     val state by session.board.state.collectAsStateWithLifecycle()
     val board = session.board
     var menu by remember { mutableStateOf(false) }
-    var creating by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<io.github.mikekmiller.openboard.Project?>(null) }
+    // Saveable, with ids for what's open, so a dialog and its draft survive rotation.
+    var creating by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editing = editingId?.let { state.project(it) }
     Screen(session, title = { Text("OpenBoard") }, actions = {
         IconButton(onClick = { model.go(Route.Search) }) { Icon(Icons.Filled.Search, "Search") }
         Box {
@@ -77,7 +80,7 @@ fun ProjectsScreen(model: AppViewModel, session: Session) {
                             supportingContent = { Text(if (open == 1) "${project.key} · 1 open" else "${project.key} · $open open") },
                             trailingContent = {
                                 RowMenu(project.name, listOf(
-                                    "Edit" to { editing = project },
+                                    "Edit" to { editingId = project.id },
                                     "Settings" to { model.go(Route.ProjectSettings(project.id)) },
                                     "Move up" to (if (index > 0) ({ board.change({ moveProject(project.id, index - 1) }) }) else null),
                                     "Move down" to (if (index < state.projects.lastIndex) ({ board.change({ moveProject(project.id, index + 1) }) }) else null),
@@ -98,7 +101,7 @@ fun ProjectsScreen(model: AppViewModel, session: Session) {
         creating = false
     }
     editing?.let { project ->
-        ProjectDialog(project, onDismiss = { editing = null }) { edited -> board.change({ updateProject(edited) }); editing = null }
+        ProjectDialog(project, onDismiss = { editingId = null }) { edited -> board.change({ updateProject(edited) }); editingId = null }
     }
 }
 
