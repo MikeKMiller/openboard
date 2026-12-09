@@ -171,6 +171,23 @@ class BoardTest {
     }
 
     @Test
+    fun editsReachTheServerInTheOrderTheyWereMade() = runBlocking<Unit> {
+        val made = project()
+        val board = board().apply { start() }
+        val lane = until(board, "the lanes") { it.dataOf(made.id).lanes.isNotEmpty() }.dataOf(made.id).lanes.first()
+        board.add(lane, "First")
+        val task = until(board, "the item") { it.dataOf(made.id).tasks.isNotEmpty() }.dataOf(made.id).tasks.single()
+        // Each save sends the whole item; any two out of order would leave an older title or notes behind.
+        for (i in 1..30) {
+            if (i % 2 == 0) board.edit(task.id) { it.copy(title = "Title $i") } else board.edit(task.id) { it.copy(notes = "Notes $i") }
+        }
+        board.settle()
+        val saved = server.client().call("tasks", Api.args("project_id" to made.id), kotlinx.serialization.builtins.ListSerializer(TaskItem.serializer())).single()
+        assertEquals("Title 30", saved.title)
+        assertEquals("Notes 29", saved.notes)
+    }
+
+    @Test
     fun blankTitlesAreNotSaved() = runBlocking<Unit> {
         val made = project()
         val board = board().apply { start() }

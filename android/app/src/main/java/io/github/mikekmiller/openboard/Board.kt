@@ -1,9 +1,11 @@
 package io.github.mikekmiller.openboard
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -33,7 +35,7 @@ data class BoardState(
 
 /**
  * The phone's model of the server, with the same rules as the Windows app (`AppModel.Server.cs`):
- * - Store work runs in order, one call at a time, so edits reach the server in the order they were made.
+ * - Store work runs in order, one whole operation at a time (a FIFO queue with one worker), so edits reach the server in the order they were made.
  * - A refresh loads every project's lanes, labels, modules, and work items in one batch, so opening a
  *   project needs no round trip.
  * - Edits change [state] first and are sent after; a failure shows its message and a refresh puts the
@@ -43,17 +45,31 @@ data class BoardState(
  * - Each refresh remembers the server's revision from before it loaded; a newer revision (another device,
  *   an agent) brings another refresh.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class Board(private val client: ServerClient, private val scope: CoroutineScope) {
     private val api = Api(client)
-    private val serial = Dispatchers.IO.limitedParallelism(1)
+    /** Store work, run one whole operation at a time in the order it was queued. A dispatcher limited to one
+     *  thread wouldn't do: it lets the next operation start while one waits on the network. */
+    private val queue = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    private val queued = AtomicInteger(0)
+    private val worker = scope.launch(Dispatchers.IO) {
+        for (operation in queue) {
+            try {
+                operation()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Each operation reports its own failures; one that slips through mustn't stop the queue.
+            } finally {
+                queued.decrementAndGet()
+            }
+        }
+    }
     private val _state = MutableStateFlow(BoardState())
     val state: StateFlow<BoardState> = _state
 
     private val pending = AtomicInteger(0)
     private val edits = AtomicLong(0)
     @Volatile private var seenRevision = -1L
-    private val work = mutableListOf<Job>()
     private var follow: Job? = null
     private var events: AutoCloseable? = null
 
@@ -74,7 +90,8 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
     fun stop() {
         events?.close()
         follow?.cancel()
-        synchronized(work) { work.forEach { it.cancel() } }
+        queue.close()
+        worker.cancel()
     }
 
     fun clearError() = _state.update { it.copy(error = null) }
@@ -82,7 +99,7 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
     /** Loads everything again, in the background. */
     fun refresh() {
         val startedAt = edits.get()
-        launchTracked(serial) {
+        enqueue {
             val revision = client.revision.value
             val loaded = runCatching { loadEverything() }
             loaded.onSuccess { (projects, data) ->
@@ -127,7 +144,7 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
         edits.incrementAndGet()
         pending.incrementAndGet()
         _state.update(change)
-        launchTracked(serial) {
+        enqueue {
             try {
                 api.send()
             } catch (failure: Exception) {
@@ -195,24 +212,16 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
 
     /** Work that needs the server's answer: runs in order with the rest, then hands the result back. */
     fun <T> ask(work: suspend Api.() -> T, done: (Result<T>) -> Unit) {
-        launchTracked(serial) { done(runCatching { api.work() }) }
+        enqueue { done(runCatching { api.work() }) }
     }
 
     /** Waits until no store work is queued or running. For tests. */
     suspend fun settle() {
-        while (true) {
-            val running = synchronized(work) { work.filter { it.isActive } }
-            if (running.isEmpty()) return
-            running.forEach { it.join() }
-        }
+        while (queued.get() > 0) delay(10)
     }
 
-    private fun launchTracked(context: kotlin.coroutines.CoroutineContext, block: suspend CoroutineScope.() -> Unit): Job {
-        val job = scope.launch(context, block = block)
-        synchronized(work) {
-            work.removeAll { !it.isActive }
-            work += job
-        }
-        return job
+    private fun enqueue(operation: suspend () -> Unit) {
+        queued.incrementAndGet()
+        if (queue.trySend(operation).isFailure) queued.decrementAndGet()
     }
 }

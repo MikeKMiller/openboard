@@ -31,6 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import io.github.mikekmiller.openboard.AppViewModel
 import io.github.mikekmiller.openboard.Route
 import io.github.mikekmiller.openboard.Session
@@ -86,10 +89,12 @@ fun Screen(
 ) {
     val state by session.board.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(state.error) {
-        state.error?.let {
+    // One long-lived collector: clearing the error doesn't cancel the snackbar showing it, and errors
+    // that come in while one shows wait their turn.
+    LaunchedEffect(session) {
+        session.board.state.map { it.error }.distinctUntilChanged().filterNotNull().collect { message ->
             session.board.clearError()
-            snackbar.showSnackbar(it)
+            snackbar.showSnackbar(message)
         }
     }
     Scaffold(

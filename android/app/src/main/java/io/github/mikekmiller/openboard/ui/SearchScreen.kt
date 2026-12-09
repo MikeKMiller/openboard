@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -37,12 +38,15 @@ fun SearchScreen(model: AppViewModel, session: Session) {
     val state by session.board.state.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf(SearchResults()) }
+    val current = rememberUpdatedState(query)
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(query) {
         if (query.isBlank()) { results = SearchResults(); return@LaunchedEffect }
         delay(200)
-        session.board.ask({ search(query) }) { result -> result.onSuccess { results = it } }
+        val asked = query
+        // The answer may come after the query changed; only the answer to the current query shows.
+        session.board.ask({ search(asked) }) { result -> result.onSuccess { if (current.value == asked) results = it } }
     }
     Screen(
         session,
