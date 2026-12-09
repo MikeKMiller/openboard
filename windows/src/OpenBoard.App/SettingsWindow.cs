@@ -345,12 +345,15 @@ public sealed class SettingsWindow : Window
         for (var index = 0; index < all.Count; index++)
         {
             var assignee = all[index];
+            // Each change starts from the record as saved now, so a rename and then a color change
+            // both stick (the page isn't rebuilt between them).
+            Assignee Latest() => Model.AllAssignees.FirstOrDefault(item => item.Id == assignee.Id) ?? assignee;
             var open = Model.OpenCountFor(assignee);
             var rename = new TextBox { Text = assignee.Name, Width = 180 }.Id($"people-name-{index}");
             rename.LostFocus += (_, _) =>
             {
                 var text = rename.Text.Trim();
-                if (text.Length > 0 && text != assignee.Name) Model.UpdateAssignee(assignee with { Name = text });
+                if (text.Length > 0 && text != Latest().Name) Model.UpdateAssignee(Latest() with { Name = text });
             };
             var color = new ComboBox { Width = 110 }.Id($"people-color-{index}");
             foreach (var token in Palette.Tokens)
@@ -361,12 +364,12 @@ public sealed class SettingsWindow : Window
             }
             color.SelectionChanged += (_, _) =>
             {
-                if ((color.SelectedItem as ComboBoxItem)?.Tag is string token && token != assignee.Color) Model.UpdateAssignee(assignee with { Color = token });
+                if ((color.SelectedItem as ComboBoxItem)?.Tag is string token && token != Latest().Color) Model.UpdateAssignee(Latest() with { Color = token });
             };
             var emoji = new TextBox { Text = assignee.Icon, PlaceholderText = "Emoji", Width = 70, MaxLength = 8 }.Id($"people-icon-{index}");
             emoji.LostFocus += (_, _) =>
             {
-                if (emoji.Text.Trim() != assignee.Icon) Model.UpdateAssignee(assignee with { Icon = emoji.Text.Trim() });
+                if (emoji.Text.Trim() != Latest().Icon) Model.UpdateAssignee(Latest() with { Icon = emoji.Text.Trim() });
             };
             var kindBox = new ComboBox { Width = 100 }.Id($"people-kind-{index}");
             kindBox.Items.Add(new ComboBoxItem { Content = "Person", Tag = AssigneeKind.Person });
@@ -374,7 +377,7 @@ public sealed class SettingsWindow : Window
             kindBox.SelectedIndex = assignee.Kind == AssigneeKind.Agent ? 1 : 0;
             kindBox.SelectionChanged += (_, _) =>
             {
-                if ((kindBox.SelectedItem as ComboBoxItem)?.Tag is AssigneeKind value && value != assignee.Kind) Model.UpdateAssignee(assignee with { Kind = value });
+                if ((kindBox.SelectedItem as ComboBoxItem)?.Tag is AssigneeKind value && value != Latest().Kind) Model.UpdateAssignee(Latest() with { Kind = value });
             };
             var up = Ui.IconButton("\uE70E", "Move up", () => { Model.MoveAssignee(assignee, -1); Render(); }, 12).Id($"people-up-{index}");
             var down = Ui.IconButton("\uE70D", "Move down", () => { Model.MoveAssignee(assignee, 1); Render(); }, 12).Id($"people-down-{index}");
@@ -382,11 +385,12 @@ public sealed class SettingsWindow : Window
             down.IsEnabled = index < all.Count - 1;
             var archive = Ui.Button(assignee.Archived ? "Restore" : "Archive", () =>
             {
-                Model.UpdateAssignee(assignee with { Archived = !assignee.Archived });
+                Model.UpdateAssignee(Latest() with { Archived = !Latest().Archived });
                 Render();
             }).Id($"people-archive-{index}");
-            var delete = Ui.IconButton("\uE74D", "Delete", () => _ = ConfirmDelete(assignee, open), 12).Id($"people-delete-{index}");
-            var controls = Ui.Row(8, rename, kindBox, color, emoji, up, down, archive, delete);
+            var delete = Ui.IconButton("\uE74D", "Delete", () => _ = ConfirmDelete(Latest(), open), 12).Id($"people-delete-{index}");
+            // Two rows, so the actions fit the default window width.
+            var controls = Ui.Column(8, Ui.Row(8, rename, kindBox, color, emoji), Ui.Row(8, up, down, archive, delete));
             var description = (assignee.Archived ? "Archived. " : "") + (open == 1 ? "1 open item" : $"{open} open items");
             var card = Card(assignee.Name, description, controls, null, stacked: true);
             yield return Ui.Columns("auto,*", Parts.Avatar(assignee, 28).Margin(0, 0, 12, 0), card);
