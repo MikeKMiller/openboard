@@ -209,6 +209,9 @@ class Api(val client: ServerClient) {
     suspend fun restoreTask(id: String) = client.call("restore_task", args("id" to id), TaskItem.serializer())
     suspend fun archivedTasks(projectId: String) = client.call("archived_tasks", args("project_id" to projectId), ListSerializer(TaskItem.serializer()))
     suspend fun history(taskId: String) = client.call("task_history", args("task_id" to taskId), ListSerializer(TaskChange.serializer()))
+    suspend fun assignees() = client.call("assignees", args("include_archived" to true), ListSerializer(Assignee.serializer()))
+    suspend fun setTaskAssignee(id: String, assigneeId: String?) =
+        client.call("set_task_assignee", args("task_id" to id, "assignee_id" to assigneeId), TaskItem.serializer())
     suspend fun search(query: String) = client.call("search", args("query" to query, "limit" to 40), SearchResults.serializer())
 
     companion object {

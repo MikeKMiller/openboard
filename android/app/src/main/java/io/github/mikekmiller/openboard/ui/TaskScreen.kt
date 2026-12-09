@@ -118,6 +118,12 @@ fun TaskScreen(model: AppViewModel, session: Session, taskId: String) {
                     val lane = data.lanes[index]
                     if (lane.id != task.laneId) board.move(task, lane)
                 }
+                // People first, then agents; an archived assignee shows only on the items they already have.
+                val current = state.assigneeOf(task)
+                val people = state.assignees + listOfNotNull(current?.takeIf { it.archived })
+                Picker("Assignee", current?.name ?: "Unassigned", listOf("Unassigned") + people.map { it.name }) { index ->
+                    board.state.value.task(taskId)?.let { latest -> board.setAssignee(latest, people.getOrNull(index - 1)?.id) }
+                }
                 Picker("Priority", task.priority.title, Priority.entries.map { it.title }) { index ->
                     board.edit(taskId) { it.copy(priority = Priority.entries[index]) }
                 }

@@ -38,8 +38,7 @@ Status: in progress.
     - rarer actions still wait for one round trip: creating or renaming projects, lanes, labels,
       and modules, import, export
   - the rest of phase 5: the "working now" dot (recording when each token was last used)
-  - the rest of phase 6: Group by Assignee and swimlanes, the sidebar People section; assignees in the
-    Android app
+  - the rest of phase 6: Group by Assignee and swimlanes, the sidebar People section on Windows
   - listing in Community Applications (submitted by the repository owner at ca.unraid.net)
 
 OpenBoard keeps everything in one SQLite file on one machine. This plan moves that file to a small

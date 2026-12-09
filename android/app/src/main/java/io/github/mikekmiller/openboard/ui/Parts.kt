@@ -16,6 +16,10 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.foundation.border
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
@@ -85,6 +89,27 @@ fun PriorityIcon(priority: Priority, modifier: Modifier = Modifier) {
                 size = Size(bar, height),
                 cornerRadius = CornerRadius(1.5f, 1.5f),
             )
+        }
+    }
+}
+
+/** A round avatar in the assignee's color: their emoji, or initials for a person and a robot for an agent.
+ *  Agents get a thin ring in the theme's primary color, so people and agents tell apart at a glance. */
+@Composable
+fun Avatar(assignee: io.github.mikekmiller.openboard.Assignee, size: androidx.compose.ui.unit.Dp = 22.dp) {
+    val agent = assignee.kind == io.github.mikekmiller.openboard.AssigneeKind.Agent
+    val ring = if (agent) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier
+    val fill = if (assignee.icon.isNotBlank()) MaterialTheme.colorScheme.surfaceVariant
+        else paletteColor(assignee.color.ifBlank { "gray" })
+    Box(
+        Modifier.size(size).then(ring).padding(if (agent) 1.5.dp else 0.dp).background(fill, CircleShape)
+            .semantics { contentDescription = if (agent) "${assignee.name} (agent)" else assignee.name },
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            assignee.icon.isNotBlank() -> Text(assignee.icon, fontSize = (size.value * 0.55f).sp)
+            agent -> Icon(Icons.Outlined.SmartToy, null, Modifier.size(size * 0.6f), tint = Color.White)
+            else -> Text(assignee.initials, color = Color.White, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

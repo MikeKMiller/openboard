@@ -153,14 +153,19 @@ fun TaskCard(state: BoardState, task: TaskItem, lanes: List<Lane>, onOpen: () ->
                 }
                 Text(task.title, style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 val due = formatDue(task.dueDate)
-                if (labels.isNotEmpty() || due != null || module != null) {
-                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val assignee = state.assigneeOf(task)
+                if (labels.isNotEmpty() || due != null || module != null || assignee != null) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                    androidx.compose.foundation.layout.FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         labels.forEach { LabelChip(it) }
                         module?.let { Text(it.name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         due?.let {
                             Text(it, style = MaterialTheme.typography.labelSmall,
                                 color = if (isOverdue(task.dueDate, task.status)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                    }
+                    // Who is on it; larger while In Progress, so who is working on what reads at a glance.
+                    assignee?.let { Avatar(it, if (task.status == io.github.mikekmiller.openboard.TaskStatus.Doing) 26.dp else 22.dp) }
                     }
                 }
             }

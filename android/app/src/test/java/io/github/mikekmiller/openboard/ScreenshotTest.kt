@@ -38,9 +38,12 @@ class ScreenshotTest {
         val doing = lanes.first { it.status == TaskStatus.Doing }
         val bug = server.client().call("create_label", Api.args("project_id" to project.id, "name" to "Bug", "color" to "red"), TaskLabel.serializer())
         val design = server.client().call("create_label", Api.args("project_id" to project.id, "name" to "Design", "color" to "purple"), TaskLabel.serializer())
+        val dana = server.client().call("create_assignee", Api.args("name" to "Dana Kim", "kind" to "person", "color" to "teal"), Assignee.serializer())
+        val claude = server.client().call("create_assignee", Api.args("name" to "Claude", "kind" to "agent", "color" to "orange"), Assignee.serializer())
         val header = api.createTask(todo.id, "Fix the header on small screens", false)
         api.updateTask(header.copy(priority = Priority.High, kind = TaskKind.Bug, dueDate = "2026-12-01", notes = "The menu overlaps the logo below 400 px.\n\n- [ ] check Safari"))
         api.setTaskLabels(header.id, listOf(bug.id, design.id))
+        api.setTaskAssignee(header.id, dana.id)
         val pricing = api.createTask(todo.id, "Write the pricing page", false)
         api.updateTask(pricing.copy(priority = Priority.Medium, kind = TaskKind.Feature, dueDate = "2027-01-15"))
         api.setTaskLabels(pricing.id, listOf(design.id))
@@ -49,6 +52,8 @@ class ScreenshotTest {
         api.updateTask(urgent.copy(priority = Priority.Urgent))
         val moved = api.createTask(todo.id, "Set up analytics", false)
         api.moveTask(moved.id, doing.id, 0)
+        api.setTaskAssignee(moved.id, claude.id)
+        api.setTaskAssignee(urgent.id, claude.id)
         project to header
     }
 

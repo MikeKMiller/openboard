@@ -41,6 +41,35 @@ enum class TaskKind(val title: String) {
 }
 
 @Serializable
+enum class AssigneeKind {
+    @SerialName("person") Person,
+    @SerialName("agent") Agent,
+}
+
+/** A person or agent work items are assigned to. A name, not an account; shared by every project. */
+@Serializable
+data class Assignee(
+    val id: String,
+    val name: String,
+    val kind: AssigneeKind = AssigneeKind.Person,
+    val color: String = "",
+    val icon: String = "",
+    val archived: Boolean = false,
+    val sortOrder: Long = 0,
+) {
+    /** One or two letters for an avatar without an emoji. */
+    val initials: String
+        get() {
+            val words = name.split(' ').filter { it.isNotBlank() }
+            return when (words.size) {
+                0 -> "?"
+                1 -> words[0].take(1).uppercase()
+                else -> (words.first().take(1) + words.last().take(1)).uppercase()
+            }
+        }
+}
+
+@Serializable
 data class Project(
     val id: String,
     val name: String,
@@ -103,6 +132,8 @@ data class TaskItem(
     val cycleId: String? = null,
     val moduleId: String? = null,
     val archivedAt: Long? = null,
+    /** Who is doing it. Changes only through set_task_assignee; update_task keeps it. */
+    val assigneeId: String? = null,
 )
 
 @Serializable
