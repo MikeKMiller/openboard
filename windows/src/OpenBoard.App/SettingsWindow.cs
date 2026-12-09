@@ -73,7 +73,12 @@ public sealed class SettingsWindow : Window
         var current = Settings.Choice(SettingKey.SettingsTab, SettingsTab.General);
         navigation.SelectedItem = navigation.MenuItems.OfType<NavigationViewItem>().First(item => (SettingsTab)item.Tag == current);
         Settings.Changed += OnSettingChanged;
-        void OnUpdates() => DispatcherQueue.TryEnqueue(Render);
+        // Only General shows the update status, and it holds no text fields; rebuilding another page
+        // would interrupt typing there (Data's address and token).
+        void OnUpdates() => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (Settings.Choice(SettingKey.SettingsTab, SettingsTab.General) == SettingsTab.General) Render();
+        });
         shell.Updates.Changed += OnUpdates;
         Closed += (_, _) => shell.Updates.Changed -= OnUpdates;
         root.ActualThemeChanged += (_, _) => Render();
