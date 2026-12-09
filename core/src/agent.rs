@@ -1011,6 +1011,12 @@ fn update_lane(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let lane = named(&lanes, &args.required("lane")?, "lane", &place, |lane| lane.name.as_str())?.clone();
     let status = args.text("status").filter(|s| !s.trim().is_empty()).map(|s| board_status(&s)).transpose()?;
     let place = index(args)?;
+    // The backlog's rules, checked before anything is saved, so a refused call changes nothing.
+    if lane.status == TaskStatus::Backlog && (status.is_some() || place.is_some()) {
+        return Err(CoreError::invalid(
+            "The backlog stays the backlog, off the board: it can be renamed, not given a status or moved.",
+        ));
+    }
     if let Some(name) = args.text("name").filter(|name| name.trim() != lane.name) {
         store.rename_lane(lane.id.clone(), name)?;
     }
@@ -1579,6 +1585,12 @@ mod tests {
             run(&store, "update_lane", json!({ "project": "ALT", "lane": "Review", "name": "X", "index": -1 }))
                 .is_err()
         );
+        let backlog = json!({ "project": "ALT", "lane": "Backlog", "name": "Ideas", "status": "todo" });
+        assert!(run(&store, "update_lane", backlog).is_err());
+        let backlog = json!({ "project": "ALT", "lane": "Backlog", "name": "Ideas", "index": 1 });
+        assert!(run(&store, "update_lane", backlog).is_err());
+        let lanes = store.lanes(store.projects(false).unwrap()[0].id.clone()).unwrap();
+        assert!(lanes.iter().any(|lane| lane.name == "Backlog"), "a refused call renames nothing");
         assert!(
             store.lanes(store.projects(false).unwrap()[0].id.clone()).unwrap().iter().any(|lane| lane.name == "Review")
         );
