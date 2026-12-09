@@ -846,21 +846,32 @@ public sealed partial class AppModel : INotifyPropertyChanged
     }
 
 
+    // Label changes wait for the server's answer, then show at once (ChangeLabelsLocally) instead of waiting
+    // for the refresh, so the Project Settings list shows them as soon as it renders again.
     public void CreateLabel(string name, string color, Project project)
     {
-        Attempt(() => Store.CreateLabel(project.Id, name, color));
+        if (Attempt(() => Store.CreateLabel(project.Id, name, color)) is { } created)
+        {
+            ChangeLabelsLocally(project.Id, labels => labels.Append(created));
+        }
         ReloadTasks();
     }
 
     public void UpdateLabel(TaskLabel label)
     {
-        Attempt(() => Store.UpdateLabel(label));
+        if (Attempt(() => Store.UpdateLabel(label)) is { } saved)
+        {
+            ChangeLabelsLocally(saved.ProjectId, labels => labels.Select(item => item.Id == saved.Id ? saved : item));
+        }
         ReloadTasks();
     }
 
     public void DeleteLabel(TaskLabel label)
     {
-        Attempt(() => Store.DeleteLabel(label.Id));
+        if (Attempt(() => Store.DeleteLabel(label.Id)))
+        {
+            ChangeLabelsLocally(label.ProjectId, labels => labels.Where(item => item.Id != label.Id));
+        }
         ReloadTasks();
     }
 

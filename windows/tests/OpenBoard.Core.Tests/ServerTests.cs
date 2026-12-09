@@ -399,6 +399,34 @@ public class ServerTests
     }
 
     [Fact]
+    public void LabelChangesShowAtOnce()
+    {
+        var (server, store, model, todo, _) = BoardOnServer();
+        using (server)
+        using (store)
+        {
+            var project = model.Projects.Single(item => item.Id == todo.ProjectId);
+            // No waiting between: Project Settings renders its list right after each call.
+            model.CreateLabel("Bug", "red", project);
+            var bug = Assert.Single(model.LabelsFor(project.Id), label => label.Name == "Bug");
+            Assert.Contains(model.Labels, label => label.Id == bug.Id);
+            model.UpdateLabel(bug with { Name = "Defect" });
+            Assert.Equal("Defect", model.LabelsFor(project.Id).Single(label => label.Id == bug.Id).Name);
+            model.DeleteLabel(bug with { Name = "Defect" });
+            Assert.DoesNotContain(model.LabelsFor(project.Id), label => label.Id == bug.Id);
+
+            // From Home, where the project's labels come from the cache, too.
+            model.Destination = Destination.Home;
+            model.CreateLabel("Design", "blue", project);
+            Assert.Contains(model.LabelsFor(project.Id), label => label.Name == "Design");
+
+            Assert.True(model.WaitForStore());
+            Assert.Equal(new[] { "Design" }, store.Labels(project.Id).Select(label => label.Name));
+            Assert.Equal(new[] { "Design" }, model.LabelsFor(project.Id).Select(label => label.Name));
+        }
+    }
+
+    [Fact]
     public void BatchesKeepEachCallsOwnError()
     {
         using var server = new TempServer();
