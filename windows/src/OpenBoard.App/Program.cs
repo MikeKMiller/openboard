@@ -11,6 +11,9 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // First, before anything else: Velopack's install, update, and uninstall hooks run the app with
+        // arguments of their own and exit here.
+        Velopack.VelopackApp.Build().Run();
         Launch = Launch.FromEnvironment();
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log($"fatal: {e.ExceptionObject}");
         Log("starting");

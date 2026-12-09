@@ -8,7 +8,9 @@
 # site's download links point at through releases/latest, so they never change.
 # The Linux app goes beside it the same way: OpenBoard-0.2.0-linux-x86_64.tar.gz and
 # OpenBoard-linux-x86_64.tar.gz. Unpack it and run ./install.sh; the font and icons are inside.
-# The Windows zips (x64 and arm64) attach the same way after the DMG job creates the release.
+# Windows: the x64 app goes up as a Velopack release (a Setup.exe, and the update feed the installed
+# app checks), and the arm64 app as a zip. The Windows job doesn't wait for the Mac one:
+# whichever finishes first creates the release, and the other adds to it.
 name: Release
 
 on:
@@ -48,7 +50,12 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.dmg --title "OpenBoard ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/*.dmg --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/*.dmg --title "OpenBoard ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag
+          fi
 
   linux:
     needs: dmg
@@ -77,7 +84,6 @@ jobs:
         run: gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz
 
   windows:
-    needs: dmg
     runs-on: windows-latest
     timeout-minutes: 40
     permissions:
@@ -124,20 +130,34 @@ jobs:
           }
           $guide = & dist/OpenBoard-windows-x64/bin/openboard.exe help 2>&1 | Out-String
           if ($LASTEXITCODE -ne 0 -or $guide -notmatch 'Working with OpenBoard tasks') { Write-Host $guide; exit 1 }
-      - name: Pack
+      # x64: the installer and the update feed (Velopack; keep vpk in step with the Velopack package in
+      # OpenBoard.App.csproj). Downloading the previous release first lets vpk make a small delta update.
+      - name: Installer and updates (x64)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $repo = "https://github.com/${{ github.repository }}"
+          dotnet tool install -g vpk --version 1.2.161
+          vpk download github --repoUrl $repo --token $env:GH_TOKEN -o releases
+          vpk pack --packId OpenBoard --packVersion $version --packTitle OpenBoard --packDir dist/OpenBoard-windows-x64 `
+            --mainExe OpenBoard.exe --icon windows/src/OpenBoard.App/Assets/OpenBoard.ico --runtime win-x64 -o releases
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          vpk upload github --repoUrl $repo --token $env:GH_TOKEN -o releases --merge --publish `
+            --tag $env:GITHUB_REF_NAME --releaseName "OpenBoard $version"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      # arm64: a zip for now, without updates.
+      - name: Attach the arm64 zip
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           $version = $env:GITHUB_REF_NAME.Substring(1)
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          Compress-Archive -Path dist/OpenBoard-windows-x64/* -DestinationPath "artifacts/OpenBoard-$version-windows-x64.zip"
-          Copy-Item "artifacts/OpenBoard-$version-windows-x64.zip" artifacts/OpenBoard-windows-x64.zip
           Compress-Archive -Path dist/OpenBoard-windows-arm64/* -DestinationPath "artifacts/OpenBoard-$version-windows-arm64.zip"
           Copy-Item "artifacts/OpenBoard-$version-windows-arm64.zip" artifacts/OpenBoard-windows-arm64.zip
-      - name: Attach to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: gh release upload "$env:GITHUB_REF_NAME" artifacts/*.zip --clobber
+          gh release upload "$env:GITHUB_REF_NAME" artifacts/*.zip --clobber
 
   site:
     needs: dmg

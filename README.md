@@ -87,11 +87,19 @@ On first start the app asks for the server's address inside Pangolin (for exampl
 `http://openboard.internal:8410`) and the PC's token, checks them, and opens your board. The token
 is kept in Windows Credential Manager. Settings › Data changes the address or token.
 
-- **Get it:** each build on `main` produces `OpenBoard-windows-x64` and `-arm64` (Actions › Windows ›
-  the run's artifacts). Pushing a version tag (`v1.0.0`) attaches the zips to a release.
-- **Run it:** unzip anywhere and run `OpenBoard.exe`. Windows 10 version 2004 or later (Windows 11 for
-  Mica). The zip includes the .NET and Windows App SDK runtimes; the Rust library needs the
-  [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+- **Install:** run the `Setup.exe` from the [latest release](https://github.com/MikeKMiller/openboard/releases/latest).
+  It installs for your user (no admin prompt) into `%LocalAppData%\OpenBoard` and adds Start menu and
+  desktop shortcuts. Windows 10 version 2004 or later (Windows 11 for Mica). Everything it needs is
+  included except the [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
+  The installer isn't code-signed yet, so SmartScreen asks once: More info › Run anyway.
+- **Updates:** the installed app checks for a new release at start and every six hours, downloads it in
+  the background, and offers to restart; otherwise it installs when you quit. Settings › General ›
+  Updates checks now or turns automatic checks off.
+- **ARM64:** the release has `OpenBoard-windows-arm64.zip` (unzip and run `OpenBoard.exe`), without
+  automatic updates for now.
+- **Releasing:** push a version tag (`git tag v1.0.0 && git push origin v1.0.0`). The release workflow
+  builds the installer and update files and publishes them. Each build on `main` also leaves zips under
+  Actions › Windows › the run's artifacts.
 - **Shortcuts** use Ctrl where the Mac uses ⌘: Ctrl K search and commands, Ctrl N new work item,
   Ctrl 0 Home, Ctrl S sidebar, Alt 1 to 9 switch projects.
 

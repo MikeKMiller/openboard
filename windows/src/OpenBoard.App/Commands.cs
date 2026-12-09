@@ -155,6 +155,7 @@ public static class Commands
         var help = new List<AppCommand?>
         {
             C("agent-guide", "Agents and the openboard Command…", "", VirtualKey.None, None, Always, () => shell.ShowAgentGuide()),
+            C("check-updates", "Check for Updates…", "", VirtualKey.None, None, Always, () => shell.CheckForUpdates()),
             C("about", "About OpenBoard", "", VirtualKey.None, None, Always, () => shell.ShowAbout()),
         };
 

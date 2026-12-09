@@ -73,6 +73,14 @@ public sealed class SettingsWindow : Window
         var current = Settings.Choice(SettingKey.SettingsTab, SettingsTab.General);
         navigation.SelectedItem = navigation.MenuItems.OfType<NavigationViewItem>().First(item => (SettingsTab)item.Tag == current);
         Settings.Changed += OnSettingChanged;
+        // Only General shows the update status, and it holds no text fields; rebuilding another page
+        // would interrupt typing there (Data's address and token).
+        void OnUpdates() => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (Settings.Choice(SettingKey.SettingsTab, SettingsTab.General) == SettingsTab.General) Render();
+        });
+        shell.Updates.Changed += OnUpdates;
+        Closed += (_, _) => shell.Updates.Changed -= OnUpdates;
         root.ActualThemeChanged += (_, _) => Render();
         root.Loaded += (_, _) => Render();
         Closed += (_, _) => Settings.Changed -= OnSettingChanged;
@@ -206,6 +214,17 @@ public sealed class SettingsWindow : Window
         yield return Card("Open at launch", null, Choice(SettingKey.LaunchPage, LaunchPage.LastProject, value => value.Title(), "setting-launch-page"), "");
         yield return Card("Add new tasks to the", null, Choice(SettingKey.NewTaskPosition, NewTaskPosition.Bottom, value => value.Title(), "setting-new-task-position"), "");
         yield return Card("Ask before deleting tasks", null, Switch(SettingKey.ConfirmDeletes, "setting-confirm-deletes"), "");
+        yield return Heading("Updates");
+        var updates = shell.Updates;
+        var check = Ui.Button("Check Now", () => _ = updates.Check()).Id("setting-check-updates");
+        var restart = Ui.Button("Restart to Update", () => updates.RestartNow(Model), accent: true).Id("setting-restart-update");
+        restart.Visibility = updates.Ready is null ? Visibility.Collapsed : Visibility.Visible;
+        yield return Card($"OpenBoard {updates.Version}", updates.Status.Length > 0 ? updates.Status
+                : updates.CanUpdate ? "Updates come from OpenBoard's GitHub releases." : "This copy isn't installed, so it doesn't update itself. Install it with the Setup.exe from the latest release.",
+            Ui.Row(8, check, restart), "\uE895");
+        var automatic = Switch(SettingKey.AutomaticUpdates, "setting-automatic-updates");
+        automatic.IsEnabled = updates.CanUpdate;
+        yield return Card("Check for updates automatically", "Every six hours. A new version downloads in the background and installs when you restart or quit.", automatic, "\uE895");
         yield return Heading("Agents");
         var path = new ToggleSwitch { IsOn = CommandPath.IsInstalled(), OnContent = "On", OffContent = "Off", MinWidth = 0 }.Id("setting-command-path");
         path.Toggled += (_, _) =>
