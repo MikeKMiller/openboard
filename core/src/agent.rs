@@ -950,6 +950,9 @@ fn update_project(store: &ProjectStore, args: &Args) -> Result<Value, CoreError>
     let saved = project_by_key(store, &args.required("project")?)?;
     // Everything is checked before anything is saved, so a refused call changes nothing.
     let place = index(args)?;
+    if place.is_some() && saved.archived {
+        return Err(CoreError::invalid("An archived project has no place in the list. Restore it first."));
+    }
     let mut project = saved.clone();
     if let Some(name) = args.text("name") {
         project.name = name;
@@ -1316,7 +1319,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                 let names: Vec<&str> = TOOLS.iter().map(|tool| tool.name).collect();
                 return Err(CoreError::invalid(format!("No tool '{name}'. Tools: {}.", names.join(", "))));
             };
-            if tool == "delete_task" && options.remove("yes").is_none() {
+            if tool == "delete_task" && options.remove("yes") != Some(json!(true)) {
                 return Ok(Command::Refused("Deleting can't be undone. Add --yes to confirm.".into()));
             }
             tool
@@ -1372,7 +1375,8 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         }
         "delete" => {
             need(1, "delete <ID> --yes")?;
-            if options.remove("yes").is_none() {
+            // Only a real yes deletes: `--yes false` refuses like no --yes at all.
+            if options.remove("yes") != Some(json!(true)) {
                 return Ok(Command::Refused(format!(
                     "Deleting {} can't be undone. Run `openboard delete {} --yes` to confirm.",
                     positional[0], positional[0]
@@ -1633,6 +1637,9 @@ mod tests {
         assert_eq!(run(&store, "list_assignees", json!({})).unwrap()[0]["name"], "Codex CLI");
 
         run(&store, "archive_project", json!({ "project": "ALT" })).unwrap();
+        // Moving an archived project is refused before its other changes are saved.
+        assert!(run(&store, "update_project", json!({ "project": "ALT", "key": "NEW", "index": 0 })).is_err());
+        assert!(store.projects(true).unwrap().iter().any(|project| project.key == "ALT"));
         assert!(store.projects(false).unwrap().iter().all(|project| project.key != "ALT"));
         run(&store, "restore_project", json!({ "project": "ALT" })).unwrap();
         assert!(store.projects(false).unwrap().iter().any(|project| project.key == "ALT"));
@@ -1658,6 +1665,11 @@ mod tests {
         );
         assert!(parse_command(&argv("tool|drop_everything")).is_err());
         assert!(matches!(parse_command(&argv("tool|delete_task|--id|WEB-1")).unwrap(), Command::Refused(_)));
+        assert!(matches!(
+            parse_command(&argv("tool|delete_task|--id|WEB-1|--yes|false")).unwrap(),
+            Command::Refused(_)
+        ));
+        assert!(matches!(parse_command(&argv("delete|WEB-1|--yes|false")).unwrap(), Command::Refused(_)));
         let store = store();
         run(&store, "update_project", json!({ "project": "WEB", "index": "0", "theme_intensity": "80" })).unwrap();
         run(&store, "create_task", json!({ "project": "WEB", "title": "Shipped", "status": "done" })).unwrap();
