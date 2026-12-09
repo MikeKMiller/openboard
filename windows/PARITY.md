@@ -25,6 +25,7 @@ macOS-only mechanisms are replaced by the Windows way of doing the same job; tho
 | 1.10 | Swift↔Rust bridge (UniFFI) | C ABI JSON bridge (`core/src/ffi.rs`): panic-safe, null-safe, owned strings freed by Rust; C# `ProjectStore` wrapper | R, C |
 | 1.11 | The command reachable from a shell (`~/.local/bin/openboard` link) | Settings › General › "Add openboard to PATH" (user PATH) | U (button present) |
 | 1.12 | (Windows first) Data on the OpenBoard server, the only store (`core/SERVER.md`) | `RemoteTransport`; Connect window on first start; Settings › Data (address, token in Credential Manager, Test Connection, Reconnect); background store work with edits shown first; live reload from the server's events; connection bar | C (`ServerTests`, all tests), U |
+| 1.13 | (Windows first) Updates installed in place | Velopack: Setup.exe from the GitHub release, checks every six hours, background download, Restart Now bar or apply on quit; Settings › General › Updates; Help › Check for Updates (x64; arm64 is a zip) | U (Settings › General screenshot); updating itself needs an installed copy |
 
 ## 2. Window and chrome
 

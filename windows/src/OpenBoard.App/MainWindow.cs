@@ -68,6 +68,21 @@ public sealed class MainWindow : Window
     private string? shownProjectId;
     private bool shownInspector;
     private SettingsWindow? settingsWindow;
+    public Updates Updates { get; }
+
+    /// <summary>Shown when a new version has downloaded: restart now, or it installs when the app quits.</summary>
+    private readonly InfoBar updateBar = new()
+    {
+        Severity = InfoBarSeverity.Informational,
+        IsClosable = true,
+        IsOpen = false,
+        MaxWidth = 560,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Bottom,
+        Margin = new Thickness(0, 0, 0, 20),
+        Title = "An update is ready",
+    };
+
     /// <summary>Shown while the OpenBoard server can't be reached or refuses this PC's token.</summary>
     private readonly InfoBar connectionBar = new()
     {
@@ -100,6 +115,8 @@ public sealed class MainWindow : Window
         presenter = new Presenter(this);
         palette = new SearchPalette(this);
 
+        Updates = new Updates(this);
+        Updates.Changed += () => DispatcherQueue.TryEnqueue(ShowUpdate);
         BuildLayout();
         ApplyAppearance();
         Content = Root;
@@ -121,12 +138,14 @@ public sealed class MainWindow : Window
         };
         poll.Tick += (_, _) => model.PollOutsideChanges();
         poll.Start();
+        Updates.Start();
         Closed += (_, _) =>
         {
             SaveBounds();
             poll.Stop();
             // Edits show before they reach the server; let the ones still on their way finish first.
             model.FinishWrites();
+            Updates.ApplyOnExit();
             sidebarMotion.Stop();
             settingsWindow?.Close();
         };
@@ -240,6 +259,11 @@ public sealed class MainWindow : Window
 
         Grid.SetRow(body, 1);
         Root.Children.Add(body);
+        updateBar.Id("update-bar");
+        updateBar.ActionButton = Ui.Button("Restart Now", () => Updates.RestartNow(Model), accent: true).Id("update-restart");
+        Grid.SetRowSpan(updateBar, 2);
+        Canvas.SetZIndex(updateBar, 98);
+        Root.Children.Add(updateBar);
         connectionBar.Id("connection-bar");
         Grid.SetRowSpan(connectionBar, 2);
         Canvas.SetZIndex(connectionBar, 99);
@@ -554,8 +578,23 @@ public sealed class MainWindow : Window
         settingsWindow.Activate();
     }
 
-    public void ShowAbout() => _ = presenter.Alert("About OpenBoard",
-        $"Version {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}\n\nYour projects are on your OpenBoard server at\n{Model.Store.Location}");
+    /// <summary>Help › Check for Updates: checks now and opens Settings › General, where the result shows.</summary>
+    public void CheckForUpdates()
+    {
+        _ = Updates.Check();
+        Settings.Set(SettingKey.SettingsTab, SettingsTab.General);
+        OpenSettings();
+    }
+
+    private void ShowUpdate()
+    {
+        if (Updates.Ready is not { } ready) return;
+        updateBar.Message = $"OpenBoard {ready.TargetFullRelease.Version} has downloaded. Restart to use it, or it installs when you quit.";
+        updateBar.IsOpen = true;
+    }
+
+        public void ShowAbout() => _ = presenter.Alert("About OpenBoard",
+        $"Version {Updates.Version}\n\nYour projects are on your OpenBoard server at\n{Model.Store.Location}");
 
     /// <summary>The server's address and what is wrong, while it can't be used. Edits made meanwhile fail
     /// with their own message; the app reconnects by itself and reloads.</summary>

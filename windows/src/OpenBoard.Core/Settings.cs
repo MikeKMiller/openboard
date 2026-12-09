@@ -39,6 +39,8 @@ public static class SettingKey
     /// <summary>The OpenBoard server's address. Its token is in Windows Credential Manager, never in
     /// settings.</summary>
     public const string ServerUrl = "serverURL";
+    /// <summary>Check GitHub releases for a new version every few hours and download it.</summary>
+    public const string AutomaticUpdates = "automaticUpdates";
 }
 
 public static class Sidebar
@@ -77,6 +79,7 @@ public sealed class AppSettings
         [SettingKey.LaunchPage] = "lastProject",
         [SettingKey.NewTaskPosition] = "bottom",
         [SettingKey.ConfirmDeletes] = true,
+        [SettingKey.AutomaticUpdates] = true,
         [SettingKey.ServerUrl] = "",
         [SettingKey.SwipeBetweenProjects] = true,
         [SettingKey.ThemeTint] = "window",
