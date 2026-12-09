@@ -1,6 +1,6 @@
 # Checks the Rust core's formatting and lints and runs its tests on every push and pull request. The core holds all
-# the rules, so this catches most mistakes; it runs on Linux because it's fast
-# and free. The app itself is built by the release workflow on a Mac.
+# the rules (the server, the Windows app, and the openboard command use it), so this catches most mistakes.
+# The Mac and Linux apps aren't built here: they keep their data in a local file and don't use the server yet.
 name: CI
 
 on:
@@ -33,23 +33,3 @@ jobs:
       - name: Lints with the server client
         run: cargo clippy --locked --all-targets --features remote -- -D warnings
         working-directory: core
-
-  # The Linux app: the same three checks, with GTK 4 installed for it to build against.
-  linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: GTK 4
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: linux
-      - name: Formatting
-        run: cargo fmt --check
-        working-directory: linux
-      - name: Lints
-        run: cargo clippy --locked --all-targets -- -D warnings
-        working-directory: linux
-      - name: Tests
-        run: cargo test --locked
-        working-directory: linux

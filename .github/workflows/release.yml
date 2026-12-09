@@ -1,17 +1,15 @@
-# Push a tag like v0.2.0 and this builds the app on a Mac, attaches the DMG to
-# a GitHub release with notes written from the merged pull requests, and
-# redeploys the site so it shows the new version.
+# Push a tag like v1.2.0 (or create a release with `gh release create`) and this builds the apps that use
+# the OpenBoard server and attaches them to the tag's GitHub release:
 #
-#   git tag v0.2.0 && git push origin v0.2.0
+#   Windows: OpenBoard-win-Setup.exe, a portable zip, and the update feed the installed app checks (x64,
+#            Velopack), and OpenBoard-windows-arm64.zip.
+#   Android: OpenBoard-android.apk.
 #
-# The DMG is attached twice: OpenBoard-0.2.0.dmg, and OpenBoard.dmg, which the
-# site's download links point at through releases/latest, so they never change.
-# The Linux app goes beside it the same way: OpenBoard-0.2.0-linux-x86_64.tar.gz and
-# OpenBoard-linux-x86_64.tar.gz. Unpack it and run ./install.sh; the font and icons are inside.
-# Windows: the x64 app goes up as a Velopack release (OpenBoard-win-Setup.exe, a portable zip, and
-# the update feed the installed app checks), and the arm64 app as a zip. Android: OpenBoard-android.apk.
-# No job waits for another: whichever finishes first creates the release and the rest add to it, so
-# one platform's failed build doesn't keep the others off the release.
+# The server image is published by server.yml on the same tag. No job waits for another: whichever
+# finishes first creates the release and the rest add to it.
+#
+# The Mac and Linux apps aren't built: they keep their data in a local file and don't use the server
+# yet. Their code stays in the repository (Sources/, linux/, build.sh) for when they move to it.
 name: Release
 
 on:
@@ -24,64 +22,6 @@ permissions:
   contents: read
 
 jobs:
-  dmg:
-    runs-on: macos-26
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-      # The runner's default Xcode can be older than the one the app is written against, and an older
-      # Swift compiler crashed building it (signal 11). Use the newest Xcode the image has.
-      - name: Use the newest Xcode
-        run: |
-          xcode=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
-          sudo xcode-select -s "$xcode"
-          echo "$xcode"
-          swift --version
-          echo "::notice title=Toolchain::$(basename "$xcode"), $(swift --version 2>&1 | head -1)"
-      - name: Test the core
-        working-directory: core
-        run: cargo test --locked
-      - name: Build the app and the DMG
-        run: |
-          [[ "$GITHUB_REF_TYPE" == tag ]] || { echo "Run this on a tag (Use workflow from › Tags), like v0.1.0."; exit 1; }
-          version="${GITHUB_REF_NAME#v}"
-          VERSION="$version" ./build.sh --dmg
-          cp "dist/OpenBoard-$version.dmg" dist/OpenBoard.dmg
-      - name: Publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "OpenBoard ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag || gh release view "$GITHUB_REF_NAME" > /dev/null
-          gh release upload "$GITHUB_REF_NAME" dist/*.dmg --clobber
-
-  linux:
-    # The oldest Ubuntu with GTK 4.12, so the binary runs on it and everything newer.
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-      - name: GTK 4
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev
-      - name: Test and build
-        working-directory: linux
-        run: cargo test --locked && cargo build --release --locked
-      - name: Pack
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          mkdir -p dist/OpenBoard
-          cp linux/target/release/openboard linux/install.sh linux/fonts/Inter-LICENSE.txt LICENSE dist/OpenBoard/
-          cp site/shared/icons/columns-dark.png dist/OpenBoard/openboard.png
-          tar -C dist -czf "dist/OpenBoard-$version-linux-x86_64.tar.gz" OpenBoard
-          cp "dist/OpenBoard-$version-linux-x86_64.tar.gz" dist/OpenBoard-linux-x86_64.tar.gz
-      - name: Attach to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "OpenBoard ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag || gh release view "$GITHUB_REF_NAME" > /dev/null
-          gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz --clobber
-
   android:
     runs-on: ubuntu-latest
     permissions:
@@ -199,11 +139,3 @@ jobs:
           Compress-Archive -Path dist/OpenBoard-windows-arm64/* -DestinationPath "artifacts/OpenBoard-$version-windows-arm64.zip"
           Copy-Item "artifacts/OpenBoard-$version-windows-arm64.zip" artifacts/OpenBoard-windows-arm64.zip
           gh release upload "$env:GITHUB_REF_NAME" artifacts/*.zip --clobber
-
-  site:
-    needs: dmg
-    uses: ./.github/workflows/pages.yml
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
