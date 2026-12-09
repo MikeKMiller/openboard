@@ -118,10 +118,11 @@ project. Changes from your PCs and agents show within a second.
   address and the token on the app's first screen. The token is encrypted with a key kept in the
   Android Keystore. ⋮ › Change Server… forgets it.
 - **Get it:** each build on `main` uploads a debug APK (Actions › Android › the run's artifacts).
-  A version tag attaches a signed `OpenBoard-android.apk` to the release, when the repository has the
-  signing secrets (`ANDROID_KEYSTORE`, base64 of a `.jks`, plus `ANDROID_KEYSTORE_PASSWORD`,
-  `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`). Keep that key: each version must be signed with it
-  for the phone to take it as an update.
+  Each release has `OpenBoard-android.apk`. With the signing secrets in the repository
+  (`ANDROID_KEYSTORE`, base64 of a `.jks`, plus `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+  `ANDROID_KEY_PASSWORD`) it is signed with your key, and each version installs over the last; keep
+  that key. Without them it is signed with a throwaway key: it installs, but the next version needs
+  the old app uninstalled first.
 - **Needs** Android 8 or later. Material You colors, light and dark as the phone is.
 
 ## Agents
