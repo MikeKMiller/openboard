@@ -11,6 +11,7 @@ shows the same board, and your AI agents work on it too.</p>
 <p align="center">
   <a href="#the-server-on-unraid">Server (Unraid app)</a> ·
   <a href="#the-windows-app">Windows app</a> ·
+  <a href="#the-android-app">Android app</a> ·
   <a href="#agents">Agents</a> ·
   <a href="#build-from-source">Build from source</a>
 </p>
@@ -25,13 +26,13 @@ token, and every change records who made it.
 
 ```text
  Windows PCs ─── Pangolin (private) ───▶  OpenBoard server  ◀─── Pangolin (public, /mcp only) ─── agents
- (OpenBoard app)                           Unraid app, :8410 app API
+ Android phone ──┘                         Unraid app, :8410 app API
                                            :8411 MCP for agents
                                            one SQLite file, daily backups
 ```
 
 - **The server** holds every project. It is an Unraid app: one container, set up from its template.
-- **The Windows app** keeps no data of its own. It connects to the server at start, shows changes
+- **The Windows and Android apps** keep no data of their own. It connects to the server at start, shows changes
   from other devices and agents within a second, and shows your edits at once while it sends them.
 - **Agents** (Claude, Codex, any MCP client) use the server's MCP endpoint with their own token.
   They can list, create, change, archive, and restore work items, never delete, and each change
@@ -103,6 +104,24 @@ is kept in Windows Credential Manager. Settings › Data changes the address or 
 - **Shortcuts** use Ctrl where the Mac uses ⌘: Ctrl K search and commands, Ctrl N new work item,
   Ctrl 0 Home, Ctrl S sidebar, Alt 1 to 9 switch projects.
 
+## The Android app
+
+The phone app shows your projects, each project's board one lane at a time (swipe between lanes),
+and each work item: title, notes, status, priority, type, due date, labels, module, and its
+history. You can add, edit, move (long-press a card), and archive work items, and search every
+project. Changes from your PCs and agents show within a second.
+
+- **Connect:** turn on the Pangolin client on the phone, make a token for it on the server
+  (`openboard-server token create "Phone"` in the container's Console), and enter the server's
+  address and the token on the app's first screen. The token is encrypted with a key kept in the
+  Android Keystore. ⋮ › Change Server… forgets it.
+- **Get it:** each build on `main` uploads a debug APK (Actions › Android › the run's artifacts).
+  A version tag attaches a signed `OpenBoard-android.apk` to the release, when the repository has the
+  signing secrets (`ANDROID_KEYSTORE`, base64 of a `.jks`, plus `ANDROID_KEYSTORE_PASSWORD`,
+  `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`). Keep that key: each version must be signed with it
+  for the phone to take it as an update.
+- **Needs** Android 8 or later. Material You colors, light and dark as the phone is.
+
 ## Agents
 
 Make an agent token on the server, then connect any MCP client to the server's MCP endpoint:
@@ -152,10 +171,19 @@ dotnet publish windows/src/OpenBoard.App -c Release -r win-x64 -p:Platform=x64 `
 The C# tests run anywhere with .NET 8 and start a real server, so build `server/` first:
 `dotnet test windows/tests/OpenBoard.Core.Tests`.
 
+The Android app (Kotlin, Jetpack Compose), with JDK 17 or later and the Android SDK (platform 37.1).
+Its tests start a real server too, so build `server/` with `cargo build --release` first:
+
+```bash
+cd android
+./gradlew testDebugUnitTest assembleDebug   # screenshots of every screen in app/build/screenshots
+```
+
 ## How it's built
 
 ```text
-Windows app (windows/, C#, WinUI 3) ── HTTP ──▶ OpenBoard server (server/, Rust, axum)
+Windows app (windows/, C#, WinUI 3) ─┐
+Android app (android/, Kotlin)  ─────┴ HTTP ──▶ OpenBoard server (server/, Rust, axum)
                                                    │
                                      Rust core (core/): models, rules, SQLite,
                                      export and import, the agent tools and MCP
@@ -163,7 +191,7 @@ Windows app (windows/, C#, WinUI 3) ── HTTP ──▶ OpenBoard server (serv
 
 - `core/` holds every rule; the server serves it over HTTP and MCP.
 - `server/` is the server, its Dockerfile, and its docs; `templates/` the Unraid template.
-- `windows/` is the Windows app and its tests.
+- `windows/` is the Windows app and its tests; `android/` the Android app and its tests.
 - The design and what's still planned: [core/SERVER.md](core/SERVER.md). The map of the code and its
   rules, for people and agents changing it: the second half of [AGENTS.md](AGENTS.md).
 

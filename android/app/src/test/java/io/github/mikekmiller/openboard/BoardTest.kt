@@ -1,0 +1,198 @@
+package io.github.mikekmiller.openboard
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+
+/** The phone's board against a real openboard-server: loading, every edit the screens make, other
+ *  devices' changes arriving through the event stream, and the errors people see. */
+class BoardTest {
+    private lateinit var server: TempServer
+    private lateinit var scope: CoroutineScope
+    private val boards = mutableListOf<Board>()
+
+    @Before
+    fun start() {
+        server = TempServer()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    }
+
+    @After
+    fun stop() {
+        boards.forEach { it.stop() }
+        scope.cancel()
+        server.close()
+    }
+
+    private fun board(client: ServerClient = server.client()) = Board(client, scope).also { boards += it }
+
+    /** A project made through another connection, as a computer would. */
+    private fun project(name: String = "Website"): Project = runBlocking { Api(server.client()).createProject(name) }
+
+    /** Waits for [condition] on the board's state, as the screens would see it. */
+    private fun until(board: Board, what: String, condition: (BoardState) -> Boolean): BoardState = runBlocking {
+        try {
+            withTimeout(10_000) {
+                while (!condition(board.state.value)) delay(25)
+            }
+        } catch (_: Exception) {
+            fail("Timed out waiting for $what. State: ${board.state.value}")
+        }
+        board.state.value
+    }
+
+    @Test
+    fun infoNamesTheTokenAndRefusesAgentTokens() = runBlocking<Unit> {
+        val info = server.client().info()
+        assertEquals("Test Phone", info.tokenName)
+        assertEquals("app", info.tokenScope)
+        val refused = runCatching { server.client(server.agentToken).info() }.exceptionOrNull()
+        assertTrue(refused is ServerException && refused.kind == ServerException.Kind.Refused)
+        val wrong = runCatching { server.client("obt_nope").info() }.exceptionOrNull()
+        assertTrue(wrong is ServerException && wrong.kind == ServerException.Kind.Refused)
+    }
+
+    @Test
+    fun anUnreachableServerSaysToCheckPangolin() = runBlocking<Unit> {
+        val client = ServerClient("127.0.0.1:1", "obt_x")
+        val error = runCatching { client.info() }.exceptionOrNull()
+        assertTrue(error is ServerException && error.kind == ServerException.Kind.Connection)
+        assertTrue(error!!.message!!.contains("Pangolin"))
+        assertEquals(ConnectionState.Unreachable, client.state.value)
+    }
+
+    @Test
+    fun addressesAndTokensAreChecked() {
+        val noAddress = runCatching { ServerClient(" ", "obt_x") }.exceptionOrNull()
+        assertTrue(noAddress is ServerException && noAddress.kind == ServerException.Kind.InvalidInput)
+        val noToken = runCatching { ServerClient("server:8410", "") }.exceptionOrNull()
+        assertTrue(noToken is ServerException && noToken.kind == ServerException.Kind.InvalidInput)
+        assertEquals("http://server:8410/", ServerClient("server:8410/", "obt_x").baseUrl.toString())
+        assertEquals("https://board.example.com/", ServerClient("https://board.example.com", "obt_x").baseUrl.toString())
+    }
+
+    @Test
+    fun loadsEveryProjectWithItsLanes() {
+        val made = project()
+        val board = board().apply { start() }
+        val state = until(board, "the project") { it.loaded && it.projects.isNotEmpty() }
+        assertEquals(listOf("Website"), state.projects.map { it.name })
+        val lanes = state.dataOf(made.id).lanes
+        assertEquals(TaskStatus.Backlog, lanes.first().status)
+        assertTrue(lanes.any { it.status == TaskStatus.Done })
+        assertEquals(ConnectionState.Connected, until(board, "the event stream") { it.connection == ConnectionState.Connected }.connection)
+    }
+
+    @Test
+    fun everyEditReachesTheServerAndNamesThePhone() = runBlocking<Unit> {
+        val made = project()
+        val label = server.client().call("create_label", Api.args("project_id" to made.id, "name" to "Bug", "color" to "red"), TaskLabel.serializer())
+        val board = board().apply { start() }
+        var state = until(board, "the lanes") { it.dataOf(made.id).lanes.isNotEmpty() }
+        val todo = state.dataOf(made.id).lanes.first { it.status == TaskStatus.Todo }
+        val doing = state.dataOf(made.id).lanes.first { it.status == TaskStatus.Doing }
+
+        board.add(todo, "  Fix the header  ")
+        state = until(board, "the new item") { it.dataOf(made.id).tasks.isNotEmpty() }
+        val task = state.dataOf(made.id).tasks.single()
+        assertEquals("Fix the header", task.title)
+        assertEquals("${made.key}-1", state.identifier(task))
+
+        board.edit(task.id) { it.copy(title = "Fix the footer", priority = Priority.High, kind = TaskKind.Bug, dueDate = "2026-12-24", notes = "- [ ] check") }
+        // The screen shows it at once, before the server answers.
+        assertEquals("Fix the footer", board.state.value.task(task.id)!!.title)
+        board.move(board.state.value.task(task.id)!!, doing)
+        assertEquals(doing.id, board.state.value.task(task.id)!!.laneId)
+        board.setLabels(board.state.value.task(task.id)!!, listOf(label.id))
+        board.settle()
+
+        val saved = server.client().call("tasks", Api.args("project_id" to made.id), kotlinx.serialization.builtins.ListSerializer(TaskItem.serializer())).single()
+        assertEquals("Fix the footer", saved.title)
+        assertEquals(Priority.High, saved.priority)
+        assertEquals(TaskKind.Bug, saved.kind)
+        assertEquals("2026-12-24", saved.dueDate)
+        assertEquals("- [ ] check", saved.notes)
+        assertEquals(doing.id, saved.laneId)
+        assertEquals(TaskStatus.Doing, saved.status)
+        assertEquals(listOf(label.id), saved.labelIds)
+
+        val history = Api(server.client()).history(task.id)
+        assertTrue(history.isNotEmpty())
+        assertTrue(history.all { it.source == "Test Phone" })
+        assertTrue(history.any { it.field == "status" })
+
+        board.archive(board.state.value.task(task.id)!!)
+        assertNull(board.state.value.task(task.id))
+        board.settle()
+        assertEquals(listOf(task.id), Api(server.client()).archivedTasks(made.id).map { it.id })
+    }
+
+    @Test
+    fun anotherDevicesChangeShowsWithoutRefreshing() = runBlocking<Unit> {
+        val made = project()
+        val board = board().apply { start() }
+        val state = until(board, "the lanes") { it.dataOf(made.id).lanes.isNotEmpty() && it.connection == ConnectionState.Connected }
+        val lane = state.dataOf(made.id).lanes.first { it.status == TaskStatus.Todo }
+        Api(server.client()).createTask(lane.id, "From the PC", false)
+        until(board, "the PC's item") { it.dataOf(made.id).tasks.any { task -> task.title == "From the PC" } }
+        Api(server.client()).createProject("Garden")
+        until(board, "the PC's project") { it.projects.any { project -> project.name == "Garden" } }
+    }
+
+    @Test
+    fun aRefusedEditShowsItsMessageAndTheServersStateComesBack() = runBlocking<Unit> {
+        val made = project()
+        val board = board().apply { start() }
+        val state = until(board, "the lanes") { it.dataOf(made.id).lanes.isNotEmpty() }
+        val lane = state.dataOf(made.id).lanes.first { it.status == TaskStatus.Todo }
+        board.add(lane, "Real")
+        val task = until(board, "the item") { it.dataOf(made.id).tasks.isNotEmpty() }.dataOf(made.id).tasks.single()
+        // Another device deletes it; this phone's edit then fails.
+        server.client().run("delete_task", Api.args("id" to task.id))
+        board.save(task.copy(title = "Edited"))
+        board.settle()
+        val after = until(board, "the error and the refresh") { it.error != null && it.task(task.id) == null }
+        assertNotNull(after.error)
+        board.clearError()
+        assertNull(board.state.value.error)
+    }
+
+    @Test
+    fun blankTitlesAreNotSaved() = runBlocking<Unit> {
+        val made = project()
+        val board = board().apply { start() }
+        val lane = until(board, "the lanes") { it.dataOf(made.id).lanes.isNotEmpty() }.dataOf(made.id).lanes.first()
+        board.add(lane, "   ")
+        board.add(lane, "Kept")
+        val task = until(board, "the item") { it.dataOf(made.id).tasks.isNotEmpty() }.dataOf(made.id).tasks.single()
+        board.save(task.copy(title = " "))
+        board.settle()
+        assertEquals("Kept", board.state.value.task(task.id)!!.title)
+        assertFalse(board.state.value.dataOf(made.id).tasks.any { it.title.isBlank() })
+    }
+
+    @Test
+    fun aBatchAnswersEachCallOnItsOwn() = runBlocking<Unit> {
+        val made = project()
+        val answers = server.client().batch(listOf(
+            "lanes" to Api.args("project_id" to made.id),
+            "lanes" to Api.args("project_id" to "missing"),
+        ) + List(60) { "projects" to Api.args("include_archived" to false) })
+        assertEquals(62, answers.size)
+        assertTrue(answers[0].isSuccess)
+        assertTrue(answers.drop(2).all { it.isSuccess })
+    }
+}

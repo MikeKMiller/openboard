@@ -123,7 +123,7 @@ so a lost laptop or a leaked MCP token can be shut off on its own.
   - `agent`: the MCP tools only (list, get, search, create, update, archive, restore; no delete, as
     today).
   - `agent-read`: the read-only MCP tools.
-- **Where each device keeps its token:** Windows Credential Manager; later the Android Keystore.
+- **Where each device keeps its token:** Windows Credential Manager; the Android Keystore.
 - **Who made a change:** History gets a `source` column (new migration), filled with the token's
   name ("Desk PC", "Claude agent"). The task's History tab then shows where each change came from.
 
@@ -315,15 +315,19 @@ in `AGENTS.md`, which gets updated.
 - **Monitoring:** `/health` for an uptime check, for example from Uptime Kuma if you run it.
   Pangolin's dashboard shows whether the Newt site is connected.
 
-## 7. Android later
+## 7. Android
 
-- **The app:** Kotlin and Compose, using the same `/api/v1` calls, events, and token scopes, over
-  the Pangolin client on Android.
-- **No Rust on the phone,** since the server runs the core.
-- **API description:** the API's JSON shapes come from the core's `serde` models. An OpenAPI file
-  generated from them keeps the Kotlin client in step.
-- **Mostly UI work:** the server needs nothing new for Android. Assignee avatars and filters come
-  with the same API.
+Built: `android/`, Kotlin and Jetpack Compose (Material 3), using the same `/api/v1` calls, batch,
+events, and app-scope tokens, over the Pangolin client on Android.
+
+- **No Rust on the phone,** since the server runs the core. `Models.kt` mirrors the core's `serde`
+  models (snake_case JSON, unknown fields ignored, so a newer server's extra fields don't break it).
+- **The same client rules as Windows** (`Board.kt`): store work in order on one worker, everything
+  loaded in one batch, edits shown before the server answers, stale refreshes dropped, and a refresh
+  on each newer revision from the event stream and on reconnect.
+- **Token** in the Android Keystore (`Credentials.kt`).
+- **Not yet on the phone:** creating projects, lanes, labels, and modules (done on a PC), and
+  assignees, which come with phases 5 and 6.
 
 ## 8. Plan and estimates
 
@@ -338,7 +342,7 @@ in `AGENTS.md`, which gets updated.
 | 7. Running it | Dockerfile, CI image to the GitHub registry, Unraid template, backups, Pangolin setup docs, tests against a real server | 0.5 week |
 | **Two Windows PCs, agents, and assignees** | | **about 5.5 to 6.5 weeks** |
 | Later: OAuth for MCP | For clients that can't send a token header, such as claude.ai connectors | about 1 week |
-| Later: Android | Compose app on the API | 4 to 8 weeks, mostly UI |
+| Android | Compose app on the API: projects, boards, work items, search, live updates | done |
 | Later: Mac and Linux apps | The same remote store and assignee UI in Swift and GTK | about 1.5 weeks each |
 
 ## Why not sync between devices
