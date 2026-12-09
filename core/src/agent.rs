@@ -131,6 +131,201 @@ pub const TOOLS: &[Tool] = &[
         schema: || json!({ "type": "object", "properties": {} }),
     },
     Tool {
+        name: "create_project",
+        description: "Create a project. It gets the default lanes (Backlog, To Do, In Progress, Done). key is the id prefix (WEB in WEB-12); empty picks one from the name. color is a palette name: indigo, blue, teal, green, yellow, orange, red, pink, purple, gray.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "key": { "type": "string" },
+                    "icon": { "type": "string", "description": "An emoji, or empty for none" },
+                    "color": { "type": "string" },
+                    "notes": { "type": "string" }
+                },
+                "required": ["name"]
+            })
+        },
+    },
+    Tool {
+        name: "update_project",
+        description: "Change a project: name, key (its work item ids follow), icon, color, notes, theme, or its place in the project list (index, from 0). Only the fields given change.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string", "description": "Project key or name" },
+                    "name": { "type": "string" },
+                    "key": { "type": "string" },
+                    "icon": { "type": "string" },
+                    "color": { "type": "string" },
+                    "notes": { "type": "string" },
+                    "theme_colors": { "type": "array", "items": { "type": "string" }, "description": "Up to three #RRGGBB colors" },
+                    "theme_mode": { "type": "string", "enum": ["auto", "light", "dark"] },
+                    "theme_intensity": { "type": "integer", "description": "0 to 100" },
+                    "theme_grain": { "type": "integer", "description": "0 to 100" },
+                    "index": { "type": "integer" }
+                },
+                "required": ["project"]
+            })
+        },
+    },
+    Tool {
+        name: "archive_project",
+        description: "Archive a project: it leaves the sidebar with all its work, kept until restored.",
+        schema: || json!({ "type": "object", "properties": { "project": { "type": "string" } }, "required": ["project"] }),
+    },
+    Tool {
+        name: "restore_project",
+        description: "Bring an archived project back.",
+        schema: || json!({ "type": "object", "properties": { "project": { "type": "string" } }, "required": ["project"] }),
+    },
+    Tool {
+        name: "create_lane",
+        description: "Add a board lane to a project, before the Done lanes. status is todo, doing, or done (a project has one backlog).",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string" },
+                    "name": { "type": "string" },
+                    "status": { "type": "string", "enum": ["todo", "doing", "done"] }
+                },
+                "required": ["project", "name", "status"]
+            })
+        },
+    },
+    Tool {
+        name: "update_lane",
+        description: "Rename a lane, change its status (its work items follow), or move it on the board (index among the board lanes, from 0).",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string" },
+                    "lane": { "type": "string", "description": "Lane name" },
+                    "name": { "type": "string" },
+                    "status": { "type": "string", "enum": ["todo", "doing", "done"] },
+                    "index": { "type": "integer" }
+                },
+                "required": ["project", "lane"]
+            })
+        },
+    },
+    Tool {
+        name: "delete_lane",
+        description: "Delete a board lane. Its work items move to move_to, another lane of the project.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string" },
+                    "lane": { "type": "string" },
+                    "move_to": { "type": "string", "description": "The lane its work items move to" }
+                },
+                "required": ["project", "lane", "move_to"]
+            })
+        },
+    },
+    Tool {
+        name: "create_label",
+        description: "Add a label to a project. color is a palette name: indigo, blue, teal, green, yellow, orange, red, pink, purple, gray.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": { "project": { "type": "string" }, "name": { "type": "string" }, "color": { "type": "string" } },
+                "required": ["project", "name"]
+            })
+        },
+    },
+    Tool {
+        name: "update_label",
+        description: "Rename a label or change its color.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string" },
+                    "label": { "type": "string", "description": "Label name" },
+                    "name": { "type": "string" },
+                    "color": { "type": "string" }
+                },
+                "required": ["project", "label"]
+            })
+        },
+    },
+    Tool {
+        name: "delete_label",
+        description: "Delete a label; work items lose it.",
+        schema: || json!({ "type": "object", "properties": { "project": { "type": "string" }, "label": { "type": "string" } }, "required": ["project", "label"] }),
+    },
+    Tool {
+        name: "create_module",
+        description: "Add a module (a larger piece of work that groups work items) to a project.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": { "project": { "type": "string" }, "name": { "type": "string" }, "description": { "type": "string" } },
+                "required": ["project", "name"]
+            })
+        },
+    },
+    Tool {
+        name: "update_module",
+        description: "Rename a module or change its description.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string" },
+                    "module": { "type": "string", "description": "Module name" },
+                    "name": { "type": "string" },
+                    "description": { "type": "string" }
+                },
+                "required": ["project", "module"]
+            })
+        },
+    },
+    Tool {
+        name: "delete_module",
+        description: "Delete a module; its work items stay and leave it.",
+        schema: || json!({ "type": "object", "properties": { "project": { "type": "string" }, "module": { "type": "string" } }, "required": ["project", "module"] }),
+    },
+    Tool {
+        name: "create_assignee",
+        description: "Add a person or an agent that work can be assigned to. Shared by every project.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "kind": { "type": "string", "enum": ["person", "agent"] },
+                    "color": { "type": "string" },
+                    "icon": { "type": "string", "description": "An emoji, or empty for initials (a person) or a robot (an agent)" }
+                },
+                "required": ["name"]
+            })
+        },
+    },
+    Tool {
+        name: "update_assignee",
+        description: "Change a person or agent: name, kind, color, icon, or archived (archived ones keep their work items and leave the menus; false restores).",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "assignee": { "type": "string", "description": "Current name" },
+                    "name": { "type": "string" },
+                    "kind": { "type": "string", "enum": ["person", "agent"] },
+                    "color": { "type": "string" },
+                    "icon": { "type": "string" },
+                    "archived": { "type": "boolean" }
+                },
+                "required": ["assignee"]
+            })
+        },
+    },
+    Tool {
         name: "archive_task",
         description: "Archive a work item: it leaves the board, lists, and search but is kept, with its history, until restored. Use this instead of deleting duplicates or dropped work.",
         schema: || json!({ "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }),
@@ -148,6 +343,21 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
     match tool {
         "list_projects" => list_projects(store),
         "list_assignees" => list_assignees(store),
+        "create_project" => create_project(store, &args),
+        "update_project" => update_project(store, &args),
+        "archive_project" => set_project_archived(store, &args, true),
+        "restore_project" => set_project_archived(store, &args, false),
+        "create_lane" => create_lane(store, &args),
+        "update_lane" => update_lane(store, &args),
+        "delete_lane" => delete_lane(store, &args),
+        "create_label" => create_label(store, &args),
+        "update_label" => update_label(store, &args),
+        "delete_label" => delete_label(store, &args),
+        "create_module" => create_module(store, &args),
+        "update_module" => update_module(store, &args),
+        "delete_module" => delete_module(store, &args),
+        "create_assignee" => create_assignee(store, &args),
+        "update_assignee" => update_assignee(store, &args),
         "list_tasks" => list_tasks(store, &args),
         "get_task" => get_task(store, &args),
         "search_tasks" => search_tasks(store, &args),
@@ -177,8 +387,13 @@ impl Args {
             .ok_or_else(|| CoreError::invalid(format!("'{key}' is required.")))
     }
 
+    /// A yes/no field: a JSON boolean (MCP), or "true"/"false" text (`openboard tool … --include_done true`).
     fn flag(&self, key: &str) -> bool {
-        self.0.get(key).and_then(Value::as_bool).unwrap_or(false)
+        match self.0.get(key) {
+            Some(Value::Bool(value)) => *value,
+            Some(Value::String(text)) => matches!(text.trim(), "true" | "yes" | "1"),
+            _ => false,
+        }
     }
 
     fn list(&self, key: &str) -> Option<Vec<String>> {
@@ -634,6 +849,316 @@ fn delete_task(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     Ok(json!({ "deleted": id }))
 }
 
+// MARK: Projects, lanes, labels, modules, and people
+
+const COLORS: [&str; 10] = ["indigo", "blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "gray"];
+
+fn color(args: &Args) -> Result<Option<String>, CoreError> {
+    match args.text("color").map(|color| color.trim().to_lowercase()) {
+        None => Ok(None),
+        Some(color) if color.is_empty() => Ok(Some(String::new())),
+        Some(color) if COLORS.contains(&color.as_str()) => Ok(Some(color)),
+        Some(color) => Err(CoreError::invalid(format!("No color '{color}'. Colors: {}.", COLORS.join(", ")))),
+    }
+}
+
+/// A whole number, given as one (MCP) or as text (`openboard tool … --index 2`).
+fn number(args: &Args, key: &str) -> Result<Option<i64>, CoreError> {
+    match args.0.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) if text.trim().is_empty() => Ok(None),
+        Some(value) => value
+            .as_i64()
+            .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
+            .map(Some)
+            .ok_or_else(|| CoreError::invalid(format!("{key} is a whole number."))),
+    }
+}
+
+fn index(args: &Args) -> Result<Option<u32>, CoreError> {
+    match number(args, "index")? {
+        None => Ok(None),
+        Some(index) if index >= 0 => Ok(Some(index.min(i64::from(u32::MAX)) as u32)),
+        Some(_) => Err(CoreError::invalid("index counts from 0.")),
+    }
+}
+
+/// One item by name, ignoring case; an unknown name is refused with the list of real ones.
+fn named<'a, T>(
+    items: &'a [T],
+    name: &str,
+    what: &str,
+    place: &str,
+    name_of: impl Fn(&T) -> &str,
+) -> Result<&'a T, CoreError> {
+    let name = name.trim();
+    items.iter().find(|item| name_of(item).eq_ignore_ascii_case(name)).ok_or_else(|| {
+        let known: Vec<&str> = items.iter().map(&name_of).collect();
+        let known = if known.is_empty() { "none yet".to_string() } else { known.join(", ") };
+        CoreError::invalid(format!(
+            "No {what} '{name}'{place}. {what_title}s: {known}.",
+            what_title = capitalized(what)
+        ))
+    })
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+fn project_json(store: &ProjectStore, project: &Project) -> Result<Value, CoreError> {
+    let context = Context::load(store, project.clone())?;
+    Ok(json!({
+        "key": project.key,
+        "name": project.name,
+        "icon": project.icon,
+        "color": project.color,
+        "notes": project.notes,
+        "archived": project.archived,
+        "lanes": context.lanes.iter().map(|lane| json!({ "name": lane.name, "status": lane.status.as_str() })).collect::<Vec<_>>(),
+        "labels": context.labels.iter().map(|label| json!({ "name": label.name, "color": label.color })).collect::<Vec<_>>(),
+        "modules": context.modules.iter().map(|module| json!({ "name": module.name, "description": module.description })).collect::<Vec<_>>(),
+    }))
+}
+
+fn board_status(text: &str) -> Result<TaskStatus, CoreError> {
+    match text.trim().to_lowercase().replace(['-', '_'], " ").as_str() {
+        "todo" | "to do" => Ok(TaskStatus::Todo),
+        "doing" | "in progress" => Ok(TaskStatus::Doing),
+        "done" => Ok(TaskStatus::Done),
+        "backlog" => Err(CoreError::invalid("A project has one backlog. Board lanes are todo, doing, or done.")),
+        other => Err(CoreError::invalid(format!("No status '{other}'. Lanes are todo, doing, or done."))),
+    }
+}
+
+fn create_project(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let draft = crate::model::NewProject {
+        key: args.text("key").unwrap_or_default(),
+        icon: args.text("icon").unwrap_or_default(),
+        color: color(args)?.unwrap_or_default(),
+        ..crate::model::NewProject::named(args.required("name")?)
+    };
+    let mut project = store.create_project_from(draft)?;
+    if let Some(notes) = args.text("notes").filter(|notes| !notes.is_empty()) {
+        project = store.update_project(Project { notes, ..project })?;
+    }
+    project_json(store, &project)
+}
+
+fn update_project(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let saved = project_by_key(store, &args.required("project")?)?;
+    // Everything is checked before anything is saved, so a refused call changes nothing.
+    let place = index(args)?;
+    if place.is_some() && saved.archived {
+        return Err(CoreError::invalid("An archived project has no place in the list. Restore it first."));
+    }
+    let mut project = saved.clone();
+    if let Some(name) = args.text("name") {
+        project.name = name;
+    }
+    if let Some(key) = args.text("key") {
+        project.key = key;
+    }
+    if let Some(icon) = args.text("icon") {
+        project.icon = icon;
+    }
+    if let Some(color) = color(args)?.filter(|color| !color.is_empty()) {
+        project.color = color;
+    }
+    if let Some(notes) = args.text("notes") {
+        project.notes = notes;
+    }
+    if let Some(colors) = args.list("theme_colors") {
+        project.theme_colors = colors;
+    }
+    if let Some(mode) = args.text("theme_mode") {
+        project.theme_mode = match mode.trim().to_lowercase().as_str() {
+            "auto" => crate::model::ThemeMode::Auto,
+            "light" => crate::model::ThemeMode::Light,
+            "dark" => crate::model::ThemeMode::Dark,
+            other => return Err(CoreError::invalid(format!("No theme mode '{other}'. Use auto, light, or dark."))),
+        };
+    }
+    if let Some(value) = number(args, "theme_intensity")? {
+        project.theme_intensity = value;
+    }
+    if let Some(value) = number(args, "theme_grain")? {
+        project.theme_grain = value;
+    }
+    if project != saved {
+        project = store.update_project(project)?;
+    }
+    if let Some(index) = place {
+        store.move_project(project.id.clone(), index)?;
+    }
+    project_json(store, &project)
+}
+
+fn set_project_archived(store: &ProjectStore, args: &Args, archived: bool) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let project = store.set_project_archived(project.id, archived)?;
+    project_json(store, &project)
+}
+
+fn create_lane(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    store.create_lane(project.id.clone(), args.required("name")?, board_status(&args.required("status")?)?)?;
+    project_json(store, &project)
+}
+
+fn update_lane(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let lanes = store.lanes(project.id.clone())?;
+    let place = format!(" in {}", project.key);
+    let lane = named(&lanes, &args.required("lane")?, "lane", &place, |lane| lane.name.as_str())?.clone();
+    let status = args.text("status").filter(|s| !s.trim().is_empty()).map(|s| board_status(&s)).transpose()?;
+    let place = index(args)?;
+    // The backlog's rules, checked before anything is saved, so a refused call changes nothing.
+    if lane.status == TaskStatus::Backlog && (status.is_some() || place.is_some()) {
+        return Err(CoreError::invalid(
+            "The backlog stays the backlog, off the board: it can be renamed, not given a status or moved.",
+        ));
+    }
+    if let Some(name) = args.text("name").filter(|name| name.trim() != lane.name) {
+        store.rename_lane(lane.id.clone(), name)?;
+    }
+    if let Some(status) = status.filter(|status| *status != lane.status) {
+        store.set_lane_status(lane.id.clone(), status)?;
+    }
+    if let Some(index) = place {
+        store.move_lane(lane.id.clone(), index)?;
+    }
+    project_json(store, &project)
+}
+
+fn delete_lane(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let lanes = store.lanes(project.id.clone())?;
+    let place = format!(" in {}", project.key);
+    let lane = named(&lanes, &args.required("lane")?, "lane", &place, |lane| lane.name.as_str())?;
+    let target = named(&lanes, &args.required("move_to")?, "lane", &place, |lane| lane.name.as_str())?;
+    store.delete_lane(lane.id.clone(), target.id.clone())?;
+    project_json(store, &project)
+}
+
+fn create_label(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let color = color(args)?.filter(|color| !color.is_empty()).unwrap_or_else(|| "gray".into());
+    store.create_label(project.id.clone(), args.required("name")?, color)?;
+    project_json(store, &project)
+}
+
+fn update_label(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let labels = store.labels(project.id.clone())?;
+    let place = format!(" in {}", project.key);
+    let mut label = named(&labels, &args.required("label")?, "label", &place, |label| label.name.as_str())?.clone();
+    if let Some(name) = args.text("name") {
+        label.name = name;
+    }
+    if let Some(color) = color(args)?.filter(|color| !color.is_empty()) {
+        label.color = color;
+    }
+    store.update_label(label)?;
+    project_json(store, &project)
+}
+
+fn delete_label(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let labels = store.labels(project.id.clone())?;
+    let place = format!(" in {}", project.key);
+    let label = named(&labels, &args.required("label")?, "label", &place, |label| label.name.as_str())?;
+    store.delete_label(label.id.clone())?;
+    project_json(store, &project)
+}
+
+fn create_module(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    store.create_module(project.id.clone(), args.required("name")?, args.text("description").unwrap_or_default())?;
+    project_json(store, &project)
+}
+
+fn update_module(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let modules = store.modules(project.id.clone())?;
+    let place = format!(" in {}", project.key);
+    let mut module =
+        named(&modules, &args.required("module")?, "module", &place, |module| module.name.as_str())?.clone();
+    if let Some(name) = args.text("name") {
+        module.name = name;
+    }
+    if let Some(description) = args.text("description") {
+        module.description = description;
+    }
+    store.update_module(module)?;
+    project_json(store, &project)
+}
+
+fn delete_module(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let project = project_by_key(store, &args.required("project")?)?;
+    let modules = store.modules(project.id.clone())?;
+    let place = format!(" in {}", project.key);
+    let module = named(&modules, &args.required("module")?, "module", &place, |module| module.name.as_str())?;
+    store.delete_module(module.id.clone())?;
+    project_json(store, &project)
+}
+
+fn assignee_kind(text: &str) -> Result<crate::model::AssigneeKind, CoreError> {
+    crate::model::AssigneeKind::parse(&text.trim().to_lowercase())
+        .ok_or_else(|| CoreError::invalid(format!("No kind '{text}'. Use person or agent.")))
+}
+
+fn assignee_json(assignee: &Assignee) -> Value {
+    json!({
+        "name": assignee.name,
+        "kind": assignee.kind.as_str(),
+        "color": assignee.color,
+        "icon": assignee.icon,
+        "archived": assignee.archived,
+    })
+}
+
+fn create_assignee(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let kind =
+        args.text("kind").filter(|k| !k.trim().is_empty()).map(|k| assignee_kind(&k)).transpose()?.unwrap_or_default();
+    let mut assignee = store.create_assignee(args.required("name")?, kind, color(args)?.unwrap_or_default())?;
+    if let Some(icon) = args.text("icon").filter(|icon| !icon.trim().is_empty()) {
+        assignee = store.update_assignee(Assignee { icon, ..assignee })?;
+    }
+    Ok(assignee_json(&assignee))
+}
+
+fn update_assignee(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
+    let assignees = store.assignees(true)?;
+    let mut assignee =
+        named(&assignees, &args.required("assignee")?, "assignee", "", |assignee| assignee.name.as_str())?.clone();
+    if let Some(name) = args.text("name") {
+        assignee.name = name;
+    }
+    if let Some(kind) = args.text("kind").filter(|k| !k.trim().is_empty()) {
+        assignee.kind = assignee_kind(&kind)?;
+    }
+    if let Some(color) = color(args)?.filter(|color| !color.is_empty()) {
+        assignee.color = color;
+    }
+    if let Some(icon) = args.text("icon") {
+        assignee.icon = icon;
+    }
+    match args.0.get("archived") {
+        Some(Value::Bool(archived)) => assignee.archived = *archived,
+        Some(Value::String(text)) => {
+            assignee.archived = match text.trim() {
+                "true" | "yes" => true,
+                "false" | "no" => false,
+                other => return Err(CoreError::invalid(format!("archived is true or false, not '{other}'."))),
+            }
+        }
+        _ => {}
+    }
+    Ok(assignee_json(&store.update_assignee(assignee)?))
+}
+
 // MARK: MCP
 
 /// The tools that only read, for agents that may look but not change anything.
@@ -723,8 +1248,16 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         if let Some(name) = arg.strip_prefix("--") {
             let key = name.replace('-', "_");
             match key.as_str() {
-                "all" | "top" | "yes" | "archived" => {
-                    options.insert(key, json!(true));
+                "all" | "top" | "yes" | "archived" | "include_done" => {
+                    // `--archived false` restores through `tool update_assignee`.
+                    let value = match rest.get(index + 1).map(String::as_str) {
+                        Some(word @ ("true" | "false")) => {
+                            index += 1;
+                            word == "true"
+                        }
+                        _ => true,
+                    };
+                    options.insert(key, json!(value));
                 }
                 "no_due" => {
                     options.insert("due".into(), json!(""));
@@ -739,7 +1272,9 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                     let value =
                         rest.get(index + 1).ok_or_else(|| CoreError::invalid(format!("--{name} needs a value.")))?;
                     index += 1;
+                    // `openboard tool` passes fields as the tool names them (`--label` for update_label).
                     let key = match key.as_str() {
+                        _ if command == "tool" => key,
                         "label" => "labels".to_string(),
                         "add_label" => "add_labels".to_string(),
                         "remove_label" => "remove_labels".to_string(),
@@ -773,6 +1308,22 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         "mcp" => return Ok(Command::Mcp),
         "projects" => "list_projects",
         "assignees" | "people" => "list_assignees",
+        "tool" => {
+            need(1, "tool <NAME> [--field value]…  (any MCP tool, like create_label --project WEB --name Bug)")?;
+            let name = positional[0].replace('-', "_");
+            if positional.len() > 1 {
+                return Err(CoreError::invalid("Give tool fields as --name value pairs."));
+            }
+            let Some(tool) = TOOLS.iter().map(|tool| tool.name).chain(["delete_task"]).find(|known| *known == name)
+            else {
+                let names: Vec<&str> = TOOLS.iter().map(|tool| tool.name).collect();
+                return Err(CoreError::invalid(format!("No tool '{name}'. Tools: {}.", names.join(", "))));
+            };
+            if tool == "delete_task" && options.remove("yes") != Some(json!(true)) {
+                return Ok(Command::Refused("Deleting can't be undone. Add --yes to confirm.".into()));
+            }
+            tool
+        }
         "tasks" => {
             need(1, "tasks <PROJECT> [--status S] [--label L] [--module M] [--assignee A] [--all]")?;
             options.insert("project".into(), json!(positional[0]));
@@ -824,7 +1375,8 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         }
         "delete" => {
             need(1, "delete <ID> --yes")?;
-            if options.remove("yes").is_none() {
+            // Only a real yes deletes: `--yes false` refuses like no --yes at all.
+            if options.remove("yes") != Some(json!(true)) {
                 return Ok(Command::Refused(format!(
                     "Deleting {} can't be undone. Run `openboard delete {} --yes` to confirm.",
                     positional[0], positional[0]
@@ -1004,6 +1556,128 @@ mod tests {
     }
 
     #[test]
+    fn agents_set_up_projects_lanes_labels_modules_and_people() {
+        let store = store();
+        let made = run(
+            &store,
+            "create_project",
+            json!({ "name": "Garden", "key": "GDN", "icon": "🌱", "color": "green", "notes": "Beds" }),
+        )
+        .unwrap();
+        assert_eq!(
+            (made["key"].as_str(), made["icon"].as_str(), made["notes"].as_str()),
+            (Some("GDN"), Some("🌱"), Some("Beds"))
+        );
+        assert_eq!(made["lanes"].as_array().unwrap().len(), 4);
+
+        let changed = run(
+            &store,
+            "update_project",
+            json!({ "project": "gdn", "name": "Allotment", "key": "ALT", "theme_mode": "dark", "index": 0 }),
+        )
+        .unwrap();
+        assert_eq!((changed["name"].as_str(), changed["key"].as_str()), (Some("Allotment"), Some("ALT")));
+        assert_eq!(store.projects(false).unwrap()[0].key, "ALT");
+        assert!(run(&store, "update_project", json!({ "project": "ALT", "color": "chartreuse" })).is_err());
+        // A bad index refuses the whole call: the key stays.
+        assert!(run(&store, "update_project", json!({ "project": "ALT", "key": "NEW", "index": -1 })).is_err());
+        assert_eq!(store.projects(false).unwrap()[0].key, "ALT");
+
+        run(&store, "create_lane", json!({ "project": "ALT", "name": "Review", "status": "doing" })).unwrap();
+        assert!(run(&store, "create_lane", json!({ "project": "ALT", "name": "Ideas", "status": "backlog" })).is_err());
+        assert!(
+            run(&store, "update_lane", json!({ "project": "ALT", "lane": "Review", "name": "X", "index": -1 }))
+                .is_err()
+        );
+        let backlog = json!({ "project": "ALT", "lane": "Backlog", "name": "Ideas", "status": "todo" });
+        assert!(run(&store, "update_lane", backlog).is_err());
+        let backlog = json!({ "project": "ALT", "lane": "Backlog", "name": "Ideas", "index": 1 });
+        assert!(run(&store, "update_lane", backlog).is_err());
+        let lanes = store.lanes(store.projects(false).unwrap()[0].id.clone()).unwrap();
+        assert!(lanes.iter().any(|lane| lane.name == "Backlog"), "a refused call renames nothing");
+        assert!(
+            store.lanes(store.projects(false).unwrap()[0].id.clone()).unwrap().iter().any(|lane| lane.name == "Review")
+        );
+        let lanes =
+            run(&store, "update_lane", json!({ "project": "ALT", "lane": "review", "name": "Checking", "index": 0 }))
+                .unwrap()["lanes"]
+                .clone();
+        assert_eq!(lanes[1]["name"], "Checking", "first board lane, after the backlog");
+        run(&store, "create_task", json!({ "project": "ALT", "title": "Water", "status": "Checking" })).unwrap();
+        let after =
+            run(&store, "delete_lane", json!({ "project": "ALT", "lane": "Checking", "move_to": "Done" })).unwrap();
+        assert_eq!(after["lanes"].as_array().unwrap().len(), 4);
+        assert_eq!(run(&store, "get_task", json!({ "id": "ALT-1" })).unwrap()["lane"], "Done");
+
+        run(&store, "create_label", json!({ "project": "ALT", "name": "Weeds", "color": "yellow" })).unwrap();
+        let labeled =
+            run(&store, "update_label", json!({ "project": "ALT", "label": "weeds", "name": "Pests", "color": "red" }))
+                .unwrap();
+        assert_eq!(labeled["labels"], json!([{ "name": "Pests", "color": "red" }]));
+        run(&store, "create_module", json!({ "project": "ALT", "name": "Spring", "description": "Planting" })).unwrap();
+        run(&store, "update_module", json!({ "project": "ALT", "module": "spring", "name": "Spring 2027" })).unwrap();
+        run(
+            &store,
+            "create_task",
+            json!({ "project": "ALT", "title": "Dig", "labels": ["Pests"], "module": "Spring 2027" }),
+        )
+        .unwrap();
+        run(&store, "delete_label", json!({ "project": "ALT", "label": "Pests" })).unwrap();
+        let emptied = run(&store, "delete_module", json!({ "project": "ALT", "module": "Spring 2027" })).unwrap();
+        assert_eq!(emptied["labels"], json!([]));
+        assert_eq!(run(&store, "get_task", json!({ "id": "ALT-2" })).unwrap()["labels"], json!([]));
+        let error = run(&store, "delete_label", json!({ "project": "ALT", "label": "Nope" })).unwrap_err().to_string();
+        assert!(error.contains("No label 'Nope' in ALT"), "{error}");
+
+        let codex = run(&store, "create_assignee", json!({ "name": "Codex", "kind": "agent", "icon": "🤖" })).unwrap();
+        assert_eq!((codex["kind"].as_str(), codex["icon"].as_str()), (Some("agent"), Some("🤖")));
+        run(&store, "update_assignee", json!({ "assignee": "codex", "name": "Codex CLI", "archived": true })).unwrap();
+        assert!(run(&store, "list_assignees", json!({})).unwrap().as_array().unwrap().is_empty());
+        run(&store, "update_assignee", json!({ "assignee": "Codex CLI", "archived": false })).unwrap();
+        assert_eq!(run(&store, "list_assignees", json!({})).unwrap()[0]["name"], "Codex CLI");
+
+        run(&store, "archive_project", json!({ "project": "ALT" })).unwrap();
+        // Moving an archived project is refused before its other changes are saved.
+        assert!(run(&store, "update_project", json!({ "project": "ALT", "key": "NEW", "index": 0 })).is_err());
+        assert!(store.projects(true).unwrap().iter().any(|project| project.key == "ALT"));
+        assert!(store.projects(false).unwrap().iter().all(|project| project.key != "ALT"));
+        run(&store, "restore_project", json!({ "project": "ALT" })).unwrap();
+        assert!(store.projects(false).unwrap().iter().any(|project| project.key == "ALT"));
+    }
+
+    #[test]
+    fn any_tool_runs_from_the_command_line() {
+        assert_eq!(
+            parse_command(&argv("tool|create-label|--project|WEB|--name|Bug|--color|red")).unwrap(),
+            Command::Tool("create_label", json!({ "project": "WEB", "name": "Bug", "color": "red" }))
+        );
+        assert_eq!(
+            parse_command(&argv("tool|update_assignee|--assignee|Dana|--archived|false")).unwrap(),
+            Command::Tool("update_assignee", json!({ "assignee": "Dana", "archived": false }))
+        );
+        assert_eq!(
+            parse_command(&argv("tool|update_label|--project|WEB|--label|Bug|--name|Defect")).unwrap(),
+            Command::Tool("update_label", json!({ "project": "WEB", "label": "Bug", "name": "Defect" }))
+        );
+        assert_eq!(
+            parse_command(&argv("tool|list_tasks|--project|WEB|--include_done|true")).unwrap(),
+            Command::Tool("list_tasks", json!({ "project": "WEB", "include_done": true }))
+        );
+        assert!(parse_command(&argv("tool|drop_everything")).is_err());
+        assert!(matches!(parse_command(&argv("tool|delete_task|--id|WEB-1")).unwrap(), Command::Refused(_)));
+        assert!(matches!(
+            parse_command(&argv("tool|delete_task|--id|WEB-1|--yes|false")).unwrap(),
+            Command::Refused(_)
+        ));
+        assert!(matches!(parse_command(&argv("delete|WEB-1|--yes|false")).unwrap(), Command::Refused(_)));
+        let store = store();
+        run(&store, "update_project", json!({ "project": "WEB", "index": "0", "theme_intensity": "80" })).unwrap();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Shipped", "status": "done" })).unwrap();
+        let all = run(&store, "list_tasks", json!({ "project": "WEB", "include_done": "true" })).unwrap();
+        assert_eq!(all.as_array().unwrap().len(), 1, "text true counts as true");
+    }
+
+    #[test]
     fn bad_names_explain_what_exists_and_change_nothing() {
         let store = store();
         let error =
@@ -1137,6 +1811,21 @@ mod tests {
                 "create_task",
                 "update_task",
                 "list_assignees",
+                "create_project",
+                "update_project",
+                "archive_project",
+                "restore_project",
+                "create_lane",
+                "update_lane",
+                "delete_lane",
+                "create_label",
+                "update_label",
+                "delete_label",
+                "create_module",
+                "update_module",
+                "delete_module",
+                "create_assignee",
+                "update_assignee",
                 "archive_task",
                 "restore_task"
             ]
