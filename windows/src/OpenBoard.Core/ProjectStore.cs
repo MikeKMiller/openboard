@@ -98,6 +98,14 @@ public sealed class ProjectStore : IDisposable
     public void DeleteLabel(string id) => Run("delete_label", new { id });
     public TaskItem SetTaskLabels(string taskId, IEnumerable<string> labelIds) => Call<TaskItem>("set_task_labels", new { task_id = taskId, label_ids = labelIds.ToList() });
 
+    public List<Assignee> Assignees(bool includeArchived) => Call<List<Assignee>>("assignees", new { include_archived = includeArchived });
+    public Assignee CreateAssignee(string name, AssigneeKind kind, string color) =>
+        Call<Assignee>("create_assignee", new { name, kind = kind == AssigneeKind.Agent ? "agent" : "person", color });
+    public Assignee UpdateAssignee(Assignee assignee) => Call<Assignee>("update_assignee", new { assignee });
+    public void DeleteAssignee(string id) => Run("delete_assignee", new { id });
+    public void SetAssigneeOrder(IEnumerable<string> orderedIds) => Run("set_assignee_order", new { ordered_ids = orderedIds.ToList() });
+    public TaskItem SetTaskAssignee(string taskId, string? assigneeId) => Call<TaskItem>("set_task_assignee", new { task_id = taskId, assignee_id = assigneeId });
+
 
     public List<Lane> Lanes(string projectId) => Call<List<Lane>>("lanes", new { project_id = projectId });
     public Lane CreateLane(string projectId, string name, TaskStatus status) => Call<Lane>("create_lane", new { project_id = projectId, name, status });
@@ -234,6 +242,7 @@ public sealed class StoreBatch
     public Pending<List<Project>> Projects(bool includeArchived) => Add<List<Project>>("projects", new { include_archived = includeArchived });
     public Pending<List<Pin>> Pins(string projectId) => Add<List<Pin>>("pins", new { project_id = projectId });
     public Pending<List<Lane>> Lanes(string projectId) => Add<List<Lane>>("lanes", new { project_id = projectId });
+    public Pending<List<Assignee>> Assignees(bool includeArchived) => Add<List<Assignee>>("assignees", new { include_archived = includeArchived });
     public Pending<List<TaskLabel>> Labels(string projectId) => Add<List<TaskLabel>>("labels", new { project_id = projectId });
     public Pending<List<Module>> Modules(string projectId) => Add<List<Module>>("modules", new { project_id = projectId });
     public Pending<List<TaskItem>> Tasks(string projectId) => Add<List<TaskItem>>("tasks", new { project_id = projectId });

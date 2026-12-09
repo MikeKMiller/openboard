@@ -157,7 +157,8 @@ public sealed class ProjectView
 
     private FrameworkElement FilterMenu()
     {
-        var count = Model.KindFilter.Count + Model.PriorityFilter.Count + Model.LabelFilter.Count + (Model.ModuleFilter is null ? 0 : 1);
+        var count = Model.KindFilter.Count + Model.PriorityFilter.Count + Model.LabelFilter.Count + (Model.ModuleFilter is null ? 0 : 1)
+            + Model.AssigneeFilter.Count;
         var button = new DropDownButton
         {
             Content = Ui.Row(8, Ui.Icon("", 14), Ui.Text(count == 0 ? "Filters" : $"Filters ({count})")),
@@ -169,6 +170,13 @@ public sealed class ProjectView
             () => Model.KindFilter, next => Model.KindFilter = next)));
         AddSection("Priority", Names.Priorities.Select(priority => FilterChoice(priority.Title(), "priority", priority,
             () => Model.PriorityFilter, next => Model.PriorityFilter = next)));
+        if (Model.AllAssignees.Count > 0)
+        {
+            var people = new[] { (Name: "Unassigned", Id: AppModel.Unassigned) }
+                .Concat(Model.Assignees.OrderBy(value => value.Kind).Select(value => (value.Name, value.Id)));
+            AddSection("Assignee", people.Select(person => FilterChoice(person.Name, "assignee", person.Id,
+                () => Model.AssigneeFilter, next => Model.AssigneeFilter = next)));
+        }
         if (Model.Labels.Count > 0)
         {
             AddSection("Labels", Model.Labels.Select(label => FilterChoice(label.Name, "label", label.Id,
@@ -414,13 +422,14 @@ public sealed class ProjectView
         var chips = Ui.Row(6);
         if (Model.ModuleOf(task) is { } module) chips.Children.Add(Parts.ModuleChip(module));
         foreach (var label in Model.LabelsOf(task)) chips.Children.Add(Parts.LabelChip(label));
-        var grid = Ui.Columns("auto,auto,auto,*,auto,auto",
+        var grid = Ui.Columns("auto,auto,auto,*,auto,auto,auto",
             Parts.PriorityIcon(task.Priority).Width(18).Margin(0, 0, 8, 0),
             Parts.KindIcon(task.Kind, 14).Margin(0, 0, 10, 0),
             Ui.Text(Model.Identifier(task), 12, FontWeights.Medium, Ui.TextSecondary).Width(64),
             Ui.Row(8, Parts.StatusIcon(task.Status), Ui.Text(task.Title, 14, null, task.Status == TaskStatus.Done ? Ui.TextSecondary : Ui.TextPrimary)),
             chips,
-            task.DueDate is { } due ? Parts.DueChip(due, task.Status == TaskStatus.Done).Margin(8, 0, 0, 0) : null);
+            task.DueDate is { } due ? Parts.DueChip(due, task.Status == TaskStatus.Done).Margin(8, 0, 0, 0) : null,
+            Model.AssigneeOf(task) is { } who ? Parts.Avatar(who, 20).Margin(8, 0, 0, 0) : null);
         var row = new Border
         {
             Child = grid,

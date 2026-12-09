@@ -27,6 +27,7 @@ public sealed class TaskPanel
     private readonly ComboBox kind = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox priority = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox module = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ComboBox assignee = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly CalendarDatePicker due = new() { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "No due date" };
     private readonly Button clearDue;
     private readonly FlowPanel labels = new() { Spacing = 4 };
@@ -101,6 +102,7 @@ public sealed class TaskPanel
         kind.Id("panel-type");
         priority.Id("panel-priority");
         module.Id("panel-module");
+        assignee.Id("panel-assignee");
         due.Id("panel-due");
         status.SelectionChanged += (_, _) =>
         {
@@ -122,6 +124,18 @@ public sealed class TaskPanel
             if (syncing || Model.SelectedTask is not { } task || module.SelectedItem is not ComboBoxItem item) return;
             Model.Save(task with { ModuleId = item.Tag as string });
         };
+        assignee.SelectionChanged += (_, _) =>
+        {
+            if (syncing || Model.SelectedTask is not { } task || assignee.SelectedItem is not ComboBoxItem item) return;
+            if (item.Tag is "manage")
+            {
+                // Not a choice: put the current one back (after this event) and open People.
+                shell.DispatcherQueue.TryEnqueue(Render);
+                shell.OpenPeople();
+                return;
+            }
+            Model.SetAssignee(task, item.Tag as string);
+        };
         due.DateChanged += (_, _) =>
         {
             if (syncing || Model.SelectedTask is not { } task) return;
@@ -142,6 +156,7 @@ public sealed class TaskPanel
             Ui.Columns("*,auto", title, saveTitle));
         var properties = Ui.Column(6,
             Property("Status", "", status),
+            Property("Assignee", "\uE77B", assignee),
             Property("Type", "", kind),
             Property("Priority", "", priority),
             Property("Labels", "", labels),
@@ -206,6 +221,13 @@ public sealed class TaskPanel
     }
 
 
+    public void OpenAssigneeMenu()
+    {
+        if (root.Visibility != Visibility.Visible) return;
+        assignee.Focus(FocusState.Keyboard);
+        assignee.IsDropDownOpen = true;
+    }
+
     public void Render()
     {
         if (!Model.ShowsInspector || Model.SelectedTask is not { } task)
@@ -265,6 +287,21 @@ public sealed class TaskPanel
                 module.Items.Add(item);
                 if (value.Id == task.ModuleId) module.SelectedItem = item;
             }
+            assignee.Items.Clear();
+            var nobody = new ComboBoxItem { Content = Ui.Row(8, Ui.Icon("\uE77B", 14, Ui.TextTertiary), Ui.Text("Unassigned")), Tag = null };
+            assignee.Items.Add(nobody);
+            assignee.SelectedItem = nobody;
+            // People, then agents; an archived assignee shows only on the items they already have.
+            var current = Model.AssigneeOf(task);
+            var choices = Model.Assignees.OrderBy(value => value.Kind).ToList();
+            if (current is { Archived: true }) choices.Add(current);
+            foreach (var value in choices)
+            {
+                var item = new ComboBoxItem { Content = Ui.Row(8, Parts.Avatar(value, 18), Ui.Text(value.Name)), Tag = value.Id };
+                assignee.Items.Add(item);
+                if (value.Id == task.AssigneeId) assignee.SelectedItem = item;
+            }
+            assignee.Items.Add(new ComboBoxItem { Content = Ui.Text("Manage People and Agents…", 14, null, Ui.TextSecondary), Tag = "manage" });
             due.Date = Day.Date(task.DueDate) is { } date ? new DateTimeOffset(date) : null;
             clearDue.Visibility = task.DueDate is null ? Visibility.Collapsed : Visibility.Visible;
             RenderLabels(task);

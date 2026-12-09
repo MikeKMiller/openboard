@@ -107,6 +107,38 @@ public static class Parts
 
     public static Border LabelChip(TaskLabel label) => Chip(Ui.Dot(Ui.Token(label.Color), 7), label.Name);
 
+    /// <summary>A round avatar in the assignee's color: their emoji, or initials for a person and a robot for
+    /// an agent. Agents get a thin accent ring, so people and agents tell apart at a glance.</summary>
+    public static FrameworkElement Avatar(Assignee assignee, double size = 20)
+    {
+        UIElement content = assignee.Icon.Length > 0
+            ? new TextBlock { Text = assignee.Icon, FontSize = size * 0.6, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            : assignee.Kind == AssigneeKind.Agent
+                ? Ui.Icon("\uE99A", size * 0.55, new SolidColorBrush(Microsoft.UI.Colors.White)).Center()
+                : new TextBlock
+                {
+                    Text = assignee.Initials,
+                    FontSize = size * 0.42,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+        var circle = new Border
+        {
+            Width = size,
+            Height = size,
+            CornerRadius = new CornerRadius(size / 2),
+            Background = assignee.Icon.Length > 0 ? Ui.SolidLayer : new SolidColorBrush(Ui.Token(assignee.Color.Length > 0 ? assignee.Color : "gray")),
+            BorderBrush = assignee.Kind == AssigneeKind.Agent ? Ui.Accent : null,
+            BorderThickness = new Thickness(assignee.Kind == AssigneeKind.Agent ? 1.5 : 0),
+            Child = content,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        circle.Tip(assignee.Kind == AssigneeKind.Agent ? $"{assignee.Name} (agent)" : assignee.Name);
+        return circle;
+    }
+
     public static Border ModuleChip(Module module) => Chip(Ui.Icon("", 11, Ui.TextSecondary), module.Name, tip: "Module");
 
     public static FrameworkElement ProgressBar(double fraction, Brush tint, double height = 4)
