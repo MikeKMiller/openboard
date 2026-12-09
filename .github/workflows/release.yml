@@ -83,6 +83,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz
 
+  android:
+    needs: dmg
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platforms;android-37.1 build-tools;37.0.0
+      # Signed with the key in the ANDROID_KEYSTORE secret (base64 of a .jks), so phones take each version
+      # as an update. Without the secret there is no APK on the release.
+      - name: Build and attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          OPENBOARD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          OPENBOARD_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          OPENBOARD_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then echo "::warning::No ANDROID_KEYSTORE secret: the release has no Android app."; exit 0; fi
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/openboard.jks"
+          export OPENBOARD_KEYSTORE="$RUNNER_TEMP/openboard.jks"
+          cd android && ./gradlew --no-daemon assembleRelease -PopenboardVersion="${GITHUB_REF_NAME#v}"
+          cp app/build/outputs/apk/release/app-release.apk ../OpenBoard-android.apk
+          cd .. && gh release upload "$GITHUB_REF_NAME" OpenBoard-android.apk --clobber
+
   windows:
     runs-on: windows-latest
     timeout-minutes: 40
