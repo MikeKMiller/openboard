@@ -51,6 +51,7 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
      *  thread wouldn't do: it lets the next operation start while one waits on the network. */
     private val queue = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private val queued = AtomicInteger(0)
+    private val refreshQueued = java.util.concurrent.atomic.AtomicBoolean(false)
     private val worker = scope.launch(Dispatchers.IO) {
         for (operation in queue) {
             try {
@@ -99,8 +100,13 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
 
     /** Loads everything again, in the background. */
     fun refresh() {
-        val startedAt = edits.get()
+        // At most one refresh waits in the queue: a burst of events or edits loads once, plus once more
+        // for changes that arrive while that load runs (the flag clears when it starts).
+        if (!refreshQueued.compareAndSet(false, true)) return
         enqueue {
+            refreshQueued.set(false)
+            // Counted when the load starts: edits queued before it have been sent by now.
+            val startedAt = edits.get()
             val revision = client.revision.value
             val loaded = runCatching { loadEverything() }
             loaded.onSuccess { (projects, data) ->
@@ -219,6 +225,9 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
     fun <T> ask(work: suspend Api.() -> T, done: (Result<T>) -> Unit) {
         enqueue { done(runCatching { api.work() }) }
     }
+
+    /** Store operations queued or running. For tests. */
+    internal val queuedOperations: Int get() = queued.get()
 
     /** Waits until no store work is queued or running. For tests. */
     suspend fun settle() {

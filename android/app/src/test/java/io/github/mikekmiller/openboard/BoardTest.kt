@@ -202,6 +202,19 @@ class BoardTest {
     }
 
     @Test
+    fun aBurstOfRefreshesLoadsOnce() = runBlocking<Unit> {
+        project()
+        val board = board().apply { start() }
+        until(board, "the projects") { it.projects.isNotEmpty() }
+        board.settle()
+        repeat(50) { board.refresh() }
+        // One waits in the queue (and at most one may be running).
+        assertTrue("queued ${board.queuedOperations}", board.queuedOperations <= 2)
+        board.settle()
+        assertEquals(listOf("Website"), board.state.value.projects.map { it.name })
+    }
+
+    @Test
     fun blankTitlesAreNotSaved() = runBlocking<Unit> {
         val made = project()
         val board = board().apply { start() }

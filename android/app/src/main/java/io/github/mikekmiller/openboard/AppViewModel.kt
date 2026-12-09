@@ -7,6 +7,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /** Where the app is: the screens form a stack, the way Back walks them. */
@@ -64,7 +67,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     internal fun open(client: ServerClient) {
-        val board = Board(client, viewModelScope)
+        // Not viewModelScope: leaving the app clears the view model and would cancel edits still on their
+        // way. The board's own scope ends by itself once stop() has let the queue drain.
+        val board = Board(client, CoroutineScope(SupervisorJob() + Dispatchers.Default))
         board.start()
         session = Session(client, board)
         routes.clear()
