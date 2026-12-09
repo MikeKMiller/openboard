@@ -943,6 +943,8 @@ fn create_project(store: &ProjectStore, args: &Args) -> Result<Value, CoreError>
 
 fn update_project(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let saved = project_by_key(store, &args.required("project")?)?;
+    // Everything is checked before anything is saved, so a refused call changes nothing.
+    let place = index(args)?;
     let mut project = saved.clone();
     if let Some(name) = args.text("name") {
         project.name = name;
@@ -979,7 +981,7 @@ fn update_project(store: &ProjectStore, args: &Args) -> Result<Value, CoreError>
     if project != saved {
         project = store.update_project(project)?;
     }
-    if let Some(index) = index(args)? {
+    if let Some(index) = place {
         store.move_project(project.id.clone(), index)?;
     }
     project_json(store, &project)
@@ -1003,13 +1005,14 @@ fn update_lane(store: &ProjectStore, args: &Args) -> Result<Value, CoreError> {
     let place = format!(" in {}", project.key);
     let lane = named(&lanes, &args.required("lane")?, "lane", &place, |lane| lane.name.as_str())?.clone();
     let status = args.text("status").filter(|s| !s.trim().is_empty()).map(|s| board_status(&s)).transpose()?;
+    let place = index(args)?;
     if let Some(name) = args.text("name").filter(|name| name.trim() != lane.name) {
         store.rename_lane(lane.id.clone(), name)?;
     }
     if let Some(status) = status.filter(|status| *status != lane.status) {
         store.set_lane_status(lane.id.clone(), status)?;
     }
-    if let Some(index) = index(args)? {
+    if let Some(index) = place {
         store.move_lane(lane.id.clone(), index)?;
     }
     project_json(store, &project)
@@ -1255,7 +1258,9 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
                     let value =
                         rest.get(index + 1).ok_or_else(|| CoreError::invalid(format!("--{name} needs a value.")))?;
                     index += 1;
+                    // `openboard tool` passes fields as the tool names them (`--label` for update_label).
                     let key = match key.as_str() {
+                        _ if command == "tool" => key,
                         "label" => "labels".to_string(),
                         "add_label" => "add_labels".to_string(),
                         "remove_label" => "remove_labels".to_string(),
@@ -1559,9 +1564,19 @@ mod tests {
         assert_eq!((changed["name"].as_str(), changed["key"].as_str()), (Some("Allotment"), Some("ALT")));
         assert_eq!(store.projects(false).unwrap()[0].key, "ALT");
         assert!(run(&store, "update_project", json!({ "project": "ALT", "color": "chartreuse" })).is_err());
+        // A bad index refuses the whole call: the key stays.
+        assert!(run(&store, "update_project", json!({ "project": "ALT", "key": "NEW", "index": -1 })).is_err());
+        assert_eq!(store.projects(false).unwrap()[0].key, "ALT");
 
         run(&store, "create_lane", json!({ "project": "ALT", "name": "Review", "status": "doing" })).unwrap();
         assert!(run(&store, "create_lane", json!({ "project": "ALT", "name": "Ideas", "status": "backlog" })).is_err());
+        assert!(
+            run(&store, "update_lane", json!({ "project": "ALT", "lane": "Review", "name": "X", "index": -1 }))
+                .is_err()
+        );
+        assert!(
+            store.lanes(store.projects(false).unwrap()[0].id.clone()).unwrap().iter().any(|lane| lane.name == "Review")
+        );
         let lanes =
             run(&store, "update_lane", json!({ "project": "ALT", "lane": "review", "name": "Checking", "index": 0 }))
                 .unwrap()["lanes"]
@@ -1615,6 +1630,10 @@ mod tests {
         assert_eq!(
             parse_command(&argv("tool|update_assignee|--assignee|Dana|--archived|false")).unwrap(),
             Command::Tool("update_assignee", json!({ "assignee": "Dana", "archived": false }))
+        );
+        assert_eq!(
+            parse_command(&argv("tool|update_label|--project|WEB|--label|Bug|--name|Defect")).unwrap(),
+            Command::Tool("update_label", json!({ "project": "WEB", "label": "Bug", "name": "Defect" }))
         );
         assert!(parse_command(&argv("tool|drop_everything")).is_err());
         assert!(matches!(parse_command(&argv("tool|delete_task|--id|WEB-1")).unwrap(), Command::Refused(_)));
