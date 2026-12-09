@@ -200,7 +200,8 @@ Android app (android/, Kotlin)  ─────┴ HTTP ──▶ OpenBoard serv
   rules, for people and agents changing it: the second half of [AGENTS.md](AGENTS.md).
 
 The repository also still holds the original Mac app (`Sources/`, SwiftUI) and Linux app (`linux/`,
-GTK 4). They keep their data in a local file and don't connect to the server yet.
+GTK 4). They keep their data in a local file and don't connect to the server yet, so CI and releases
+don't build them for now; they will move to the server later.
 
 ## Origins
 

@@ -1,13 +1,9 @@
-# Publishes site/ to GitHub Pages on every push that changes it, and after each
-# release (see release.yml). One-time setup: Settings > Pages > Source: GitHub Actions.
+# Publishes site/ (the Mac app's landing page) to GitHub Pages, by hand only for now: the Mac app isn't
+# released while it doesn't use the server. One-time setup: Settings > Pages > Source: GitHub Actions.
 name: Site
 
 on:
-  push:
-    branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
