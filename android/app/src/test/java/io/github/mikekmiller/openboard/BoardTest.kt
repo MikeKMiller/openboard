@@ -242,6 +242,69 @@ class BoardTest {
     }
 
     @Test
+    fun projectsLanesLabelsModulesAndPeopleAreManagedFromThePhone() = runBlocking<Unit> {
+        val board = board().apply { start() }
+        until(board, "the first load") { it.loaded }
+
+        board.change({ createProject("Garden", "GDN", "🌱", "green") })
+        var state = until(board, "the new project") { s -> s.projects.any { it.key == "GDN" } && s.dataOf(s.projects.first { it.key == "GDN" }.id).lanes.size == 4 }
+        val garden = state.projects.first { it.key == "GDN" }
+        assertEquals("🌱", garden.icon)
+        board.change({ updateProject(garden.copy(name = "Allotment", notes = "Beds")) })
+        until(board, "the rename") { s -> s.project(garden.id)?.name == "Allotment" }
+
+        board.change({ createLane(garden.id, "Review", TaskStatus.Doing) })
+        state = until(board, "the lane") { s -> s.dataOf(garden.id).lanes.any { it.name == "Review" } }
+        val review = state.dataOf(garden.id).lanes.first { it.name == "Review" }
+        board.change({ renameLane(review.id, "Checking") })
+        board.change({ moveLane(review.id, 0) })
+        state = until(board, "the moved lane") { s -> s.dataOf(garden.id).lanes.getOrNull(1)?.name == "Checking" }
+        val done = state.dataOf(garden.id).lanes.first { it.status == TaskStatus.Done }
+        board.change({ deleteLane(review.id, done.id) })
+        until(board, "the deleted lane") { s -> s.dataOf(garden.id).lanes.none { it.id == review.id } }
+
+        board.change({ createLabel(garden.id, "Weeds", "yellow") })
+        state = until(board, "the label") { s -> s.dataOf(garden.id).labels.any { it.name == "Weeds" } }
+        val weeds = state.dataOf(garden.id).labels.single()
+        board.change({ updateLabel(weeds.copy(name = "Pests", color = "red")) })
+        until(board, "the label edit") { s -> s.dataOf(garden.id).labels.single().let { it.name == "Pests" && it.color == "red" } }
+        board.change({ deleteLabel(weeds.id) })
+        until(board, "the label gone") { s -> s.dataOf(garden.id).labels.isEmpty() }
+
+        board.change({ createModule(garden.id, "Spring", "Planting") })
+        state = until(board, "the module") { s -> s.dataOf(garden.id).modules.any { it.name == "Spring" } }
+        board.change({ deleteModule(state.dataOf(garden.id).modules.single().id) })
+        until(board, "the module gone") { s -> s.dataOf(garden.id).modules.isEmpty() }
+
+        board.change({ createAssignee("Codex", AssigneeKind.Agent, "orange") })
+        state = until(board, "the agent") { s -> s.allAssignees.any { it.name == "Codex" } }
+        val codex = state.allAssignees.single()
+        board.change({ updateAssignee(codex.copy(archived = true)) })
+        until(board, "the archived agent") { s -> s.assignees.isEmpty() && s.allAssignees.size == 1 }
+        board.change({ deleteAssignee(codex.id) })
+        until(board, "the agent gone") { s -> s.allAssignees.isEmpty() }
+
+        board.change({ setProjectArchived(garden.id, true) })
+        until(board, "the archived project") { s -> s.project(garden.id) == null }
+        assertTrue(Api(server.client()).allProjects().any { it.id == garden.id && it.archived })
+        board.change({ deleteProject(garden.id) })
+        board.settle()
+        assertTrue(Api(server.client()).allProjects().none { it.id == garden.id })
+    }
+
+    @Test
+    fun aRefusedSetupChangeShowsItsMessage() = runBlocking<Unit> {
+        val made = project()
+        val board = board().apply { start() }
+        until(board, "the project") { it.projects.isNotEmpty() }
+        var afterwards = false
+        board.change({ createLane(made.id, "Ideas", TaskStatus.Backlog) }) { afterwards = true }
+        val error = until(board, "the refusal") { it.error != null }.error!!
+        assertTrue(error, error.contains("backlog", ignoreCase = true))
+        assertFalse("done runs only when the server took it", afterwards)
+    }
+
+    @Test
     fun blankTitlesAreNotSaved() = runBlocking<Unit> {
         val made = project()
         val board = board().apply { start() }

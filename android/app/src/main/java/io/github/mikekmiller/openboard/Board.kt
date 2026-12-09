@@ -235,6 +235,23 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
         write({ it }) { createTask(lane.id, title.trim(), atTop) }
     }
 
+    /** A setup change (projects, lanes, labels, modules, people, deleting): sent in order with the rest,
+     *  then everything reloads, so the screens show the server's answer. A refusal shows its message;
+     *  [done] runs only after the server took it. */
+    fun change(work: suspend Api.() -> Unit, done: () -> Unit = {}) {
+        enqueue {
+            try {
+                api.work()
+                done()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                _state.update { it.copy(error = failure.message ?: "The server refused the change.") }
+            }
+            refresh()
+        }
+    }
+
     /** Work that needs the server's answer: runs in order with the rest, then hands the result back. */
     fun <T> ask(work: suspend Api.() -> T, done: (Result<T>) -> Unit) {
         enqueue { done(runCatching { api.work() }) }

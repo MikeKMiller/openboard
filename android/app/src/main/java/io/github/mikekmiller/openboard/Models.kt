@@ -16,11 +16,11 @@ val ServerJson = Json {
 }
 
 @Serializable
-enum class TaskStatus(val title: String) {
-    @SerialName("backlog") Backlog("Backlog"),
-    @SerialName("todo") Todo("To Do"),
-    @SerialName("doing") Doing("In Progress"),
-    @SerialName("done") Done("Done"),
+enum class TaskStatus(val title: String, val wire: String) {
+    @SerialName("backlog") Backlog("Backlog", "backlog"),
+    @SerialName("todo") Todo("To Do", "todo"),
+    @SerialName("doing") Doing("In Progress", "doing"),
+    @SerialName("done") Done("Done", "done"),
 }
 
 @Serializable
@@ -41,9 +41,9 @@ enum class TaskKind(val title: String) {
 }
 
 @Serializable
-enum class AssigneeKind {
-    @SerialName("person") Person,
-    @SerialName("agent") Agent,
+enum class AssigneeKind(val title: String, val wire: String) {
+    @SerialName("person") Person("Person", "person"),
+    @SerialName("agent") Agent("Agent", "agent"),
 }
 
 /** A person or agent work items are assigned to. A name, not an account; shared by every project. */

@@ -109,10 +109,17 @@ is kept in Windows Credential Manager. Settings › Data changes the address or 
 
 ## The Android app
 
-The phone app shows your projects, each project's board one lane at a time (swipe between lanes),
-and each work item: title, notes, status, priority, type, due date, labels, module, and its
-history. You can add, edit, move (long-press a card), and archive work items, and search every
-project. Changes from your PCs and agents show within a second.
+The phone app manages your projects as the desktop does:
+
+- **Projects:** create, edit (name, key, emoji, color, notes), reorder, archive, restore, and delete.
+- **Project settings:** lanes (add, rename, status, reorder, delete with a lane for their items),
+  labels, and modules.
+- **People and agents:** add, edit, reorder, archive, and delete.
+- **Boards:** one lane at a time (swipe between lanes), with Filters (type, priority, labels,
+  module, assignee) and the project's archived items.
+- **Work items:** title, notes, status, assignee, priority, type, due date, labels, module, history,
+  archive, and delete.
+- **Search** across every project. Changes from your PCs and agents show within a second.
 
 - **Connect:** turn on the Pangolin client on the phone, make a token for it on the server
   (`openboard-server token create "Phone"` in the container's Console), and enter the server's

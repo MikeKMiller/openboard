@@ -32,6 +32,10 @@ fun App(model: AppViewModel) {
             is Route.Board -> BoardScreen(model, session, route.projectId)
             is Route.Task -> TaskScreen(model, session, route.taskId)
             Route.Search -> SearchScreen(model, session)
+            is Route.ProjectSettings -> ProjectSettingsScreen(model, session, route.projectId)
+            is Route.ArchivedItems -> ArchivedItemsScreen(model, session, route.projectId)
+            Route.ArchivedProjects -> ArchivedProjectsScreen(model, session)
+            Route.People -> PeopleScreen(model, session)
         }
     }
 }

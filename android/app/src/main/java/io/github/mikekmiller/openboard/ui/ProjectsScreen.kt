@@ -9,6 +9,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -43,35 +45,60 @@ import io.github.mikekmiller.openboard.TaskStatus
 @Composable
 fun ProjectsScreen(model: AppViewModel, session: Session) {
     val state by session.board.state.collectAsStateWithLifecycle()
+    val board = session.board
     var menu by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<io.github.mikekmiller.openboard.Project?>(null) }
     Screen(session, title = { Text("OpenBoard") }, actions = {
         IconButton(onClick = { model.go(Route.Search) }) { Icon(Icons.Filled.Search, "Search") }
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; session.board.refresh() })
+                DropdownMenuItem(text = { Text("People and Agents") }, onClick = { menu = false; model.go(Route.People) })
+                DropdownMenuItem(text = { Text("Archived Projects") }, onClick = { menu = false; model.go(Route.ArchivedProjects) })
+                DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; board.refresh() })
                 DropdownMenuItem(text = { Text("Change Server…") }, onClick = { menu = false; model.disconnect() })
             }
         }
-    }, onChangeServer = model::disconnect) {
-        PullToRefreshBox(isRefreshing = false, onRefresh = { session.board.refresh() }, modifier = Modifier.fillMaxSize()) {
+    }, onChangeServer = model::disconnect, floatingActionButton = {
+        FloatingActionButton(onClick = { creating = true }) { Icon(Icons.Filled.Add, "New project") }
+    }) {
+        PullToRefreshBox(isRefreshing = false, onRefresh = { board.refresh() }, modifier = Modifier.fillMaxSize()) {
             if (state.loaded && state.projects.isEmpty()) {
-                Empty("No projects yet", "Make projects in OpenBoard on your computer; they show here.")
+                Empty("No projects yet", "Make one with +.")
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
                     items(state.projects, key = { it.id }) { project ->
                         val open = state.dataOf(project.id).tasks.count { it.status != TaskStatus.Done }
+                        val index = state.projects.indexOf(project)
                         Item(
                             leadingContent = { ProjectIcon(project) },
                             headlineContent = { Text(project.name) },
-                            supportingContent = { Text(project.key) },
-                            trailingContent = { if (open > 0) Text("$open", style = MaterialTheme.typography.labelLarge) },
+                            supportingContent = { Text(if (open == 1) "${project.key} · 1 open" else "${project.key} · $open open") },
+                            trailingContent = {
+                                RowMenu(project.name, listOf(
+                                    "Edit" to { editing = project },
+                                    "Settings" to { model.go(Route.ProjectSettings(project.id)) },
+                                    "Move up" to (if (index > 0) ({ board.change({ moveProject(project.id, index - 1) }) }) else null),
+                                    "Move down" to (if (index < state.projects.lastIndex) ({ board.change({ moveProject(project.id, index + 1) }) }) else null),
+                                    "Archive" to { board.change({ setProjectArchived(project.id, true) }) },
+                                ))
+                            },
                             modifier = Modifier.clickable { model.go(Route.Board(project.id)) },
                         )
                     }
                 }
             }
         }
+    }
+    if (creating) ProjectDialog(null, onDismiss = { creating = false }) { draft ->
+        board.change({ createProject(draft.name, draft.key, draft.icon, draft.color).let { made ->
+            if (draft.notes.isNotBlank()) updateProject(made.copy(notes = draft.notes))
+        } })
+        creating = false
+    }
+    editing?.let { project ->
+        ProjectDialog(project, onDismiss = { editing = null }) { edited -> board.change({ updateProject(edited) }); editing = null }
     }
 }
 

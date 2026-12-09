@@ -92,12 +92,24 @@ fun TaskScreen(model: AppViewModel, session: Session, taskId: String) {
     }
     DisposableEffect(taskId) { onDispose { save() } }
 
+    var deleting by remember { mutableStateOf(false) }
+    if (deleting && task != null) {
+        ConfirmDialog("Delete ${state.identifier(task)}?", "It's deleted for good, with its history. Archive keeps it instead.", "Delete", { deleting = false }) {
+            deleting = false
+            save() // typing first, so nothing is sent for the item after it's gone
+            board.change({ deleteTask(task.id) })
+            model.back()
+        }
+    }
     Screen(
         session,
         title = { Text(task?.let { state.identifier(it) } ?: "Work item") },
         navigationIcon = { IconButton(onClick = { model.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
         actions = {
-            if (task != null) IconButton(onClick = { save(); board.archive(task); model.back() }) { Icon(Icons.Outlined.Archive, "Archive") }
+            if (task != null) {
+                IconButton(onClick = { save(); board.archive(task); model.back() }) { Icon(Icons.Outlined.Archive, "Archive") }
+                RowMenu("More", listOf("Delete…" to { deleting = true }))
+            }
         },
         onChangeServer = model::disconnect,
     ) {

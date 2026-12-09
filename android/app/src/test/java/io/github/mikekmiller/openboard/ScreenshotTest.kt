@@ -86,4 +86,8 @@ class ScreenshotTest {
     @Test fun boardDark() { val (project, _) = seed(); shoot("board", Route.Board(project.id), dark = true) }
     @Test fun taskLight() { val (_, task) = seed(); shoot("task", Route.Task(task.id), dark = false) }
     @Test fun taskDark() { val (_, task) = seed(); shoot("task", Route.Task(task.id), dark = true) }
+    @Test fun settingsLight() { val (project, _) = seed(); shoot("project-settings", Route.ProjectSettings(project.id), dark = false) }
+    @Test fun settingsDark() { val (project, _) = seed(); shoot("project-settings", Route.ProjectSettings(project.id), dark = true) }
+    @Test fun peopleLight() { seed(); shoot("people", Route.People, dark = false) }
+    @Test fun peopleDark() { seed(); shoot("people", Route.People, dark = true) }
 }

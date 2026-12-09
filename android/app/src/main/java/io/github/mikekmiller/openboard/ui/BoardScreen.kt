@@ -20,6 +20,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -36,6 +37,7 @@ import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,12 +74,26 @@ fun BoardScreen(model: AppViewModel, session: Session, projectId: String) {
     val pager = rememberPagerState(initialPage = page) { lanes.size }
     val scope = rememberCoroutineScope()
     var adding by remember { mutableStateOf(false) }
+    var filtering by remember { mutableStateOf(false) }
+    val filters = model.filters[projectId] ?: io.github.mikekmiller.openboard.Filters()
     LaunchedEffect(pager.currentPage) { page = pager.currentPage }
 
     Screen(
         session,
         title = { Text(project?.name ?: "Project", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = { IconButton(onClick = { model.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+        actions = {
+            IconButton(onClick = { filtering = true }) {
+                androidx.compose.material3.BadgedBox(badge = { if (filters.count > 0) androidx.compose.material3.Badge { Text("${filters.count}") } }) {
+                    Icon(Icons.Filled.FilterList, "Filters")
+                }
+            }
+            RowMenu("More", listOf(
+                "Project Settings" to { model.go(Route.ProjectSettings(projectId)) },
+                "Archived Items" to { model.go(Route.ArchivedItems(projectId)) },
+                "Clear Filters" to (if (filters.count > 0) ({ model.filters.remove(projectId); Unit }) else null),
+            ))
+        },
         onChangeServer = model::disconnect,
         floatingActionButton = {
             if (lanes.isNotEmpty()) FloatingActionButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "New work item") }
@@ -91,7 +107,7 @@ fun BoardScreen(model: AppViewModel, session: Session, projectId: String) {
             if (lanes.isNotEmpty()) {
                 PrimaryScrollableTabRow(selectedTabIndex = pager.currentPage.coerceIn(0, lanes.lastIndex), edgePadding = 8.dp) {
                     lanes.forEachIndexed { index, lane ->
-                        val count = data.tasks.count { it.laneId == lane.id }
+                        val count = data.tasks.count { it.laneId == lane.id && filters.matches(it) }
                         Tab(
                             selected = pager.currentPage == index,
                             onClick = { scope.launch { pager.animateScrollToPage(index) } },
@@ -102,7 +118,7 @@ fun BoardScreen(model: AppViewModel, session: Session, projectId: String) {
             }
             HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), key = { lanes.getOrNull(it)?.id ?: it }) { index ->
                 val lane = lanes.getOrNull(index) ?: return@HorizontalPager
-                val tasks = data.tasks.filter { it.laneId == lane.id }
+                val tasks = data.tasks.filter { it.laneId == lane.id && filters.matches(it) }
                 if (tasks.isEmpty()) {
                     Empty("Nothing in ${lane.name}", "Add a work item with +, or move one here.")
                 } else {
@@ -121,6 +137,7 @@ fun BoardScreen(model: AppViewModel, session: Session, projectId: String) {
         }
     }
 
+    if (filtering) FilterSheet(state, projectId, filters, onDismiss = { filtering = false }) { model.filters[projectId] = it }
     if (adding) {
         val lane = lanes.getOrNull(pager.currentPage)
         if (lane == null) adding = false
@@ -197,4 +214,56 @@ fun AddTaskDialog(lane: Lane, onDismiss: () -> Unit, onAdd: (String) -> Unit) {
         confirmButton = { TextButton(onClick = { onAdd(title) }, enabled = title.isNotBlank()) { Text("Add") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** The board's Filters, as on the desktop: type, priority, labels, module, and assignee. Empty shows all. */
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun FilterSheet(state: BoardState, projectId: String, filters: io.github.mikekmiller.openboard.Filters, onDismiss: () -> Unit, onChange: (io.github.mikekmiller.openboard.Filters) -> Unit) {
+    val data = state.dataOf(projectId)
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 32.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Filters", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                if (filters.count > 0) TextButton(onClick = { onChange(io.github.mikekmiller.openboard.Filters()) }) { Text("Clear") }
+            }
+            FilterGroup("Type", io.github.mikekmiller.openboard.TaskKind.entries.map { it.title to (it in filters.kinds) }) { index ->
+                val kind = io.github.mikekmiller.openboard.TaskKind.entries[index]
+                onChange(filters.copy(kinds = filters.kinds.toggled(kind)))
+            }
+            FilterGroup("Priority", io.github.mikekmiller.openboard.Priority.entries.map { it.title to (it in filters.priorities) }) { index ->
+                val priority = io.github.mikekmiller.openboard.Priority.entries[index]
+                onChange(filters.copy(priorities = filters.priorities.toggled(priority)))
+            }
+            if (data.labels.isNotEmpty()) FilterGroup("Labels", data.labels.map { it.name to (it.id in filters.labels) }) { index ->
+                onChange(filters.copy(labels = filters.labels.toggled(data.labels[index].id)))
+            }
+            if (data.modules.isNotEmpty()) FilterGroup("Module", data.modules.map { it.name to (it.id == filters.module) }) { index ->
+                val id = data.modules[index].id
+                onChange(filters.copy(module = if (filters.module == id) null else id))
+            }
+            if (state.allAssignees.isNotEmpty()) {
+                val people = listOf("Unassigned" to io.github.mikekmiller.openboard.Filters.UNASSIGNED) + state.assignees.map { it.name to it.id }
+                FilterGroup("Assignee", people.map { (name, id) -> name to (id in filters.assignees) }) { index ->
+                    onChange(filters.copy(assignees = filters.assignees.toggled(people[index].second)))
+                }
+            }
+        }
+    }
+}
+
+private fun <T> Set<T>.toggled(value: T) = if (value in this) this - value else this + value
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun FilterGroup(title: String, choices: List<Pair<String, Boolean>>, onToggle: (Int) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall)
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            choices.forEachIndexed { index, (name, on) ->
+                androidx.compose.material3.FilterChip(selected = on, onClick = { onToggle(index) }, label = { Text(name) })
+            }
+        }
+    }
 }
