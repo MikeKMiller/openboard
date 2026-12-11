@@ -54,6 +54,13 @@ export class Panel {
     this.taskId = null;
   }
 
+  /** Whether the title or notes hold typing that isn't sent yet. */
+  get dirty() {
+    const task = this.taskId && this.board.task(this.taskId);
+    if (!task) return false;
+    return (this.title !== null && this.title.trim() !== "" && this.title.trim() !== task.title) || (this.notes !== null && this.notes !== task.notes);
+  }
+
   saveAll() {
     this.saveTitle();
     this.saveNotes();

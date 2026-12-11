@@ -19,12 +19,15 @@ export class Api {
 
   async request(path, body, method = "POST") {
     let response;
+    const text = body === undefined ? undefined : JSON.stringify(body);
     try {
       response = await fetch(path, {
         method,
         headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: text,
         cache: "no-store",
+        // Small requests finish even if the page closes meanwhile (the browser allows 64 KB in all).
+        keepalive: text !== undefined && text.length < 16000,
       });
     } catch {
       throw new ApiError("connection", "Can't reach the server. Check that Pangolin is connected.");

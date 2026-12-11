@@ -412,6 +412,21 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+// Leaving the page sends typing that is still waiting for its pause, and asks first while edits
+// are on their way, so closing a tab right after typing loses nothing.
+window.addEventListener("beforeunload", (event) => {
+  if (!app.board || app.kiosk) return;
+  const dirty = app.panel?.dirty ?? false;
+  app.panel?.saveAll();
+  if (dirty || app.board.pending > 0) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") app.panel?.saveAll();
+});
+
 window.addEventListener("hashchange", () => {
   closeMenu();
   render();

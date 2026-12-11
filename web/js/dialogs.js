@@ -276,8 +276,8 @@ export function importDialog() {
     confirm: "Import",
     valid: () => file !== null,
     body: [
-      h("p", { class: "muted", style: { margin: 0 } }, "An OpenBoard export file (.json). Merge adds its projects beside yours; Replace puts it in place of everything on the server."),
-      field("File", h("input", { class: "input", type: "file", id: "import-file", accept: ".json,application/json", onchange: (event) => { file = event.target.files[0] ?? null; } })),
+      h("p", { class: "muted", style: { margin: 0 } }, "An OpenBoard export file (.json). Merge adds what's new and updates what's already here from the file; Replace puts the file in place of everything on the server."),
+      field("File", h("input", { class: "input", type: "file", id: "import-file", accept: ".json,application/json", oninput: (event) => { file = event.target.files[0] ?? null; }, onchange: (event) => { file = event.target.files[0] ?? null; } })),
       field("How", select([["merge", "Merge with what's here"], ["replace", "Replace everything"]], mode, (value) => { mode = value; }, { id: "import-mode" })),
     ],
     onConfirm: async () => {

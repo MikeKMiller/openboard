@@ -361,7 +361,9 @@ export function formDialog({ title, body, confirm = "Save", danger = false, wide
       h("div", { class: "dialog-body" }, body),
       h("div", { class: "dialog-foot" }, h("button", { class: "button", type: "button", onclick: close }, "Cancel"), confirmButton),
     );
+    // File and date pickers can report a change after their input event, so check on both.
     form.addEventListener("input", () => { confirmButton.disabled = !valid(); });
+    form.addEventListener("change", () => { confirmButton.disabled = !valid(); });
     queueMicrotask(() => { confirmButton.disabled = !valid(); });
     return form;
   }, { wide });

@@ -9,7 +9,7 @@
 
 import { spawn, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -160,12 +160,22 @@ try {
 
   await step("writes notes in Markdown and ticks a checklist", async () => {
     await page.click("#panel-notes-view");
-    await page.fill("#panel-notes", "## Plan\n- [ ] first step\n- [ ] second step");
+    await page.fill("#panel-notes", "## Plan\n- [ ] first step\n- [ ] second step\n\nSee [the source](https://example.com/blob/main/__init__.py).");
     await page.click("#panel-identifier");
     await eventually("the notes saved", async () => (await taskOf("OB", 1)).notes.includes("first step"));
     await page.waitForSelector("#panel-notes-view h2");
+    const href = await page.getAttribute("#panel-notes-view a", "href");
+    if (href !== "https://example.com/blob/main/__init__.py") throw new Error(`The link points to ${href}`);
     await page.click("#panel-notes-view input[data-line='1']");
     await eventually("the box is ticked", async () => (await taskOf("OB", 1)).notes.includes("- [x] first step"));
+  });
+
+  await step("typing isn't lost when the page closes before the pause", async () => {
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.fill("#panel-title", "Typed, then reloaded");
+    await page.reload();
+    await eventually("the title saved", async () => (await taskOf("OB", 1)).title === "Typed, then reloaded");
+    await page.waitForSelector("#panel-title");
   });
 
   await step("shows the history, naming the token", async () => {
@@ -256,6 +266,19 @@ try {
       const names = (await ok("lanes", { project_id: garden.id })).map((lane) => lane.name);
       return names.indexOf("Waiting") === before - 1;
     });
+  });
+
+  await step("imports an export file", async () => {
+    const project = await projectByKey("JP");
+    const file = join(data, "japanese.json");
+    writeFileSync(file, await ok("export_project_json", { project_id: project.id }));
+    await ok("update_project", { project: { ...project, name: "Renamed since the export" } });
+    await page.goto(`${base}/#/settings`);
+    await page.click("#import");
+    await page.setInputFiles("#import-file", file);
+    await page.click("button[type=submit]:has-text('Import')");
+    // Merge puts the file's version back over the same project.
+    await eventually("the file's name is back", async () => (await projectByKey("JP")).name === project.name);
   });
 
   await step("adds a person", async () => {

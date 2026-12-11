@@ -6,21 +6,32 @@ function escape(text) {
   return text.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
 }
 
-function inline(text) {
-  const codes = [];
-  let html = escape(text).replace(/`([^`]+)`/g, (_, code) => {
-    codes.push(`<code>${code}</code>`);
-    return `\u0000${codes.length - 1}\u0000`;
-  });
-  html = html
-    .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
-    .replace(/(^|[\s(])((?:https?:\/\/)[^\s<]+[^\s<.,;:!?)])/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>')
+function emphasis(html) {
+  return html
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/__([^_]+)__/g, "<strong>$1</strong>")
     .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
     .replace(/(^|[^\w_])_([^_\s][^_]*)_(?!\w)/g, "$1<em>$2</em>")
     .replace(/~~([^~]+)~~/g, "<del>$1</del>");
-  return html.replace(/\u0000(\d+)\u0000/g, (_, index) => codes[Number(index)]);
+}
+
+function inline(text) {
+  // Code and links are set aside first, so emphasis never reaches inside them (a link's address
+  // keeps its __ and * as they are).
+  const kept = [];
+  const keep = (html) => {
+    kept.push(html);
+    return `\u0000${kept.length - 1}\u0000`;
+  };
+  const anchor = (href, label) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  let html = escape(text)
+    .replace(/`([^`]+)`/g, (_, code) => keep(`<code>${code}</code>`))
+    .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g, (_, label, href) => keep(anchor(href, emphasis(label))))
+    .replace(/(^|[\s(])((?:https?:\/\/)[^\s<\u0000]+[^\s<.,;:!?)\u0000])/g, (_, before, href) => before + keep(anchor(href, href)));
+  html = emphasis(html);
+  // Restored until none are left: a link's label can hold code.
+  while (/\u0000\d+\u0000/.test(html)) html = html.replace(/\u0000(\d+)\u0000/g, (_, index) => kept[Number(index)]);
+  return html;
 }
 
 /** HTML for `source`. Checklist boxes carry `data-line`, the line they toggle. */
