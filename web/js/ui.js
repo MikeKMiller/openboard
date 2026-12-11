@@ -409,7 +409,7 @@ export function field(label, control) {
 export function select(options, value, onchange, extra = {}) {
   return h(
     "select",
-    { class: "input", onchange: (event) => onchange(event.target.value), "aria-label": extra.label, id: extra.id },
+    { class: "input", onchange: (event) => onchange(event.target.value), "aria-label": extra.label, id: extra.id, disabled: extra.disabled, title: extra.title },
     options.map(([optionValue, label]) => h("option", { value: optionValue, selected: optionValue === value }, label)),
   );
 }

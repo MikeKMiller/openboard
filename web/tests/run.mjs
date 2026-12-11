@@ -278,6 +278,8 @@ try {
     await page.keyboard.press("Escape");
     await page.click("button[type=submit]:has-text('Create')");
     await page.waitForSelector(".toast:has-text('That person is gone')");
+    // The item exists now, so its project can't change in the form (items don't move between projects).
+    await page.waitForSelector("#new-project:disabled");
     await page.fill("#new-notes", "");
     await page.selectOption("#new-assignee", "");
     await page.click("#new-labels");

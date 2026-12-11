@@ -27,6 +27,9 @@ export function newTask(options = {}) {
     return;
   }
   const draft = { title: "", notes: "", laneId: options.laneId ?? "", priority: "none", kind: "task", due: "", labels: [], module: "", assignee: "" };
+  // The item made by an attempt whose later step failed: a retry finishes it instead of making another.
+  let createdId = null;
+  let createdProject = null;
   const defaultLane = (data) => data.lanes.find((lane) => lane.status === "todo") ?? data.lanes[0];
 
   const title = h("input", { class: "input", id: "new-title", placeholder: "Title", required: true, autofocus: true, oninput: (event) => { draft.title = event.target.value; } });
@@ -49,7 +52,9 @@ export function newTask(options = {}) {
       })));
     } }, labelSummary(data));
     details.replaceChildren(
-      field("Project", select(b.state.projects.map((item) => [item.id, item.name]), project.id, (id) => { project = b.project(id); fill(); }, { id: "new-project" })),
+      // Once the item exists (a later step failed), it stays in its project: items don't move between projects.
+      field("Project", select(b.state.projects.map((item) => [item.id, item.name]), project.id, (id) => { project = b.project(id); fill(); },
+        { id: "new-project", disabled: createdId !== null, title: createdId ? "The item was made in this project; finish it here." : null })),
       field("Lane", select(data.lanes.map((lane) => [lane.id, lane.name]), draft.laneId, (id) => { draft.laneId = id; }, { id: "new-lane" })),
       field("Priority", select(PRIORITIES.map((value) => [value, PRIORITY_TITLES[value]]), draft.priority, (value) => { draft.priority = value; }, { id: "new-priority" })),
       field("Type", select(KINDS.map((value) => [value, KIND_TITLES[value]]), draft.kind, (value) => { draft.kind = value; }, { id: "new-type" })),
@@ -65,8 +70,6 @@ export function newTask(options = {}) {
   };
   fill();
 
-  let createdId = null;
-  let createdProject = null;
   formDialog({
     title: "New work item",
     wide: true,
@@ -97,6 +100,9 @@ export function newTask(options = {}) {
       }, (task) => {
         const where = b.project(projectId);
         if (where && task) app.go(app.projectHash(where, app.route.key === where.key && ["board", "list"].includes(app.route.tab) ? app.route.tab : app.viewOf(where.id), task));
+      }).then((done) => {
+        if (!done && createdId) fill(); // locks the project to the item's
+        return done;
       });
     },
   });
