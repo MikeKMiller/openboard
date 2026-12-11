@@ -65,6 +65,8 @@ export function newTask(options = {}) {
   };
   fill();
 
+  let createdId = null;
+  let createdProject = null;
   formDialog({
     title: "New work item",
     wide: true,
@@ -75,9 +77,17 @@ export function newTask(options = {}) {
       const projectId = project.id;
       const wanted = { ...draft, title: draft.title.trim() };
       return b.change(async (api) => {
-        const made = await api.call("create_task", { lane_id: wanted.laneId, title: wanted.title, at_top: false });
-        const changed = { ...made, notes: wanted.notes, priority: wanted.priority, kind: wanted.kind, due_date: wanted.due || null, module_id: wanted.module || null };
-        const plain = !wanted.notes && wanted.priority === "none" && wanted.kind === "task" && !wanted.due && !wanted.module;
+        // A retry after a later step failed finishes the item made the first time instead of making
+        // another (it is looked up again: it may have been changed, moved, or deleted meanwhile).
+        let made = createdId ? (await api.call("tasks", { project_id: createdProject })).find((task) => task.id === createdId) : null;
+        if (made && made.lane_id !== wanted.laneId) made = await api.call("move_task", { id: made.id, lane_id: wanted.laneId, index: 1000000 });
+        if (!made) {
+          made = await api.call("create_task", { lane_id: wanted.laneId, title: wanted.title, at_top: false });
+          createdId = made.id;
+          createdProject = made.project_id;
+        }
+        const changed = { ...made, title: wanted.title, notes: wanted.notes, priority: wanted.priority, kind: wanted.kind, due_date: wanted.due || null, module_id: wanted.module || null };
+        const plain = made.title === wanted.title && !wanted.notes && wanted.priority === "none" && wanted.kind === "task" && !wanted.due && !wanted.module;
         const task = plain ? made : await api.call("update_task", { task: changed });
         if (wanted.labels.length) await api.call("set_task_labels", { task_id: task.id, label_ids: wanted.labels });
         if (wanted.assignee) await api.call("set_task_assignee", { task_id: task.id, assignee_id: wanted.assignee });
@@ -105,6 +115,7 @@ export function projectMenu(anchor, project, index) {
 }
 
 export function projectDialog(project) {
+  let createdId = null;
   const draft = {
     name: project?.name ?? "",
     key: project?.key ?? "",
@@ -136,10 +147,15 @@ export function projectDialog(project) {
         });
       } else {
         return b.change(async (api) => {
-          const made = await api.call("create_project_from", {
+          // As with work items: a retry finishes the project made the first time.
+          let made = createdId ? (await api.call("projects", { include_archived: true })).find((item) => item.id === createdId) : null;
+          const again = Boolean(made);
+          if (made) made = { ...made, name: draft.name.trim(), key: draft.key.trim() || made.key, icon: draft.icon, color: draft.color };
+          made ??= await api.call("create_project_from", {
             draft: { name: draft.name.trim(), key: draft.key.trim(), icon: draft.icon, color: draft.color, theme_colors: [], theme_mode: "auto", theme_intensity: 50, theme_grain: 0 },
           });
-          return draft.notes.trim() ? api.call("update_project", { project: { ...made, notes: draft.notes } }) : made;
+          createdId = made.id;
+          return draft.notes.trim() || again ? api.call("update_project", { project: { ...made, notes: draft.notes } }) : made;
         }, (made) => { if (made) app.go(`#/p/${encodeURIComponent(made.key)}/board`); });
       }
     },

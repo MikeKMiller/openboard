@@ -238,6 +238,29 @@ try {
     await eventually("it's on the server", async () => (await ok("tasks", { project_id: project.id })).some((task) => task.title === "Try the web app" && task.priority === "high" && task.label_ids.includes(docs.id)));
   });
 
+  await step("a retry after a failed step doesn't make a second item", async () => {
+    // The labels step is refused once, as if the label had just been deleted elsewhere.
+    let refused = false;
+    await page.route("**/api/v1/call/set_task_labels", async (route) => {
+      if (refused) return route.continue();
+      refused = true;
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { kind: "not_found", message: "That label is gone." } }) });
+    });
+    await page.keyboard.press("c");
+    await page.fill("#new-title", "Only once");
+    await page.click("#new-labels");
+    await page.click(".menu-item:has-text('Docs')");
+    await page.keyboard.press("Escape");
+    await page.click("button[type=submit]:has-text('Create')");
+    await page.waitForSelector(".toast:has-text('That label is gone')");
+    await page.click("button[type=submit]:has-text('Create')");
+    await page.waitForSelector("#panel-title");
+    await page.unroute("**/api/v1/call/set_task_labels");
+    const project = await projectByKey("OB");
+    const made = (await ok("tasks", { project_id: project.id })).filter((task) => task.title === "Only once");
+    if (made.length !== 1 || made[0].label_ids.length !== 1) throw new Error(`Made ${made.length} items`);
+  });
+
   await step("filters the board", async () => {
     await page.click("#filters");
     await page.click(".menu-item:has-text('Urgent')");
