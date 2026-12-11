@@ -11,6 +11,7 @@ import * as pages from "./pages.js";
 import { Panel } from "./panel.js";
 import * as dialogs from "./dialogs.js";
 import { startKiosk } from "./kiosk.js";
+import { nextUpPage } from "./nextup.js";
 
 const TOKEN_KEY = "openboard.token";
 const THEME_KEY = "openboard.theme";
@@ -121,6 +122,8 @@ function parseRoute() {
     }
     case "kiosk":
       return { page: "kiosk", keys: (parts[1] ?? "").split(",").filter(Boolean), params: new URLSearchParams() };
+    case "next":
+      return { page: "next-up" };
     case "people":
       return { page: "people" };
     case "archived":
@@ -351,6 +354,7 @@ function sidebar(state) {
       "div",
       { class: "sidebar-scroll", "data-scroll": "sidebar" },
       row("Home", icon("home"), "#/", route.page === "home", { id: "nav-home" }),
+      row("Next Up", icon("next"), "#/next", route.page === "next-up", { id: "nav-next-up" }),
       h(
         "div",
         { class: "sidebar-section" },
@@ -374,6 +378,8 @@ function page(state, project, selected) {
   if (!state.loaded) return h("div", { class: "page-body" }, h("div", { class: "empty" }, "Loading…"));
   const route = app.route;
   switch (route.page) {
+    case "next-up":
+      return nextUpPage();
     case "people":
       return pages.peoplePage();
     case "archived-projects":

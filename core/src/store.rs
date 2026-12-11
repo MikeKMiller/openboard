@@ -6,9 +6,9 @@ use rusqlite::Connection;
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    Assignee, AssigneeKind, Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project,
-    TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalized_key, normalized_theme_colors, required_text,
-    suggested_key, validate_cycle_dates, validate_date,
+    Assignee, AssigneeKind, Cycle, Lane, Module, NewProject, NextUpLane, NextUpSettings, PROJECT_COLORS, Pin, PinKind,
+    Priority, Project, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalized_key, normalized_theme_colors,
+    required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -658,6 +658,81 @@ impl ProjectStore {
             return Err(CoreError::not_found(&id));
         }
         Ok(())
+    }
+
+    /// What Next Up shows, as last saved (or the defaults).
+    pub fn next_up_settings(&self) -> Result<NextUpSettings, CoreError> {
+        Ok(db::setting(&self.connection(), db::NEXT_UP)?
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default())
+    }
+
+    /// Saves what Next Up shows, for every device.
+    pub fn set_next_up_settings(&self, settings: NextUpSettings) -> Result<NextUpSettings, CoreError> {
+        if !(1..=50).contains(&settings.per_lane) {
+            return Err(CoreError::invalid("Next Up shows 1 to 50 work items per lane."));
+        }
+        if settings.statuses.is_empty() {
+            return Err(CoreError::invalid("Pick at least one kind of lane for Next Up."));
+        }
+        let mut settings = settings;
+        settings.statuses.dedup();
+        let text =
+            serde_json::to_string(&settings).map_err(|error| CoreError::Storage { message: error.to_string() })?;
+        db::set_setting(&self.connection(), db::NEXT_UP, &text)?;
+        Ok(settings)
+    }
+
+    /// Next Up: the first work items of each chosen lane, across the chosen projects. Projects in their
+    /// order; in each, In Progress lanes first, then To Do, Backlog, and Done, each kind in board order.
+    /// Lanes with nothing to show are left out. Settings that name what no longer exists are ignored.
+    pub fn next_up(&self) -> Result<Vec<NextUpLane>, CoreError> {
+        let mut settings = self.next_up_settings()?;
+        let connection = self.connection();
+        let projects = db::projects(&connection, false)?;
+        // Choices naming what's gone are dropped; with none left, a filter shows everything again.
+        settings.project_ids.retain(|id| projects.iter().any(|project| &project.id == id));
+        let people = db::assignees(&connection, true)?;
+        settings.assignee_ids.retain(|id| id.is_empty() || people.iter().any(|person| &person.id == id));
+        let rank = |status: TaskStatus| match status {
+            TaskStatus::Doing => 0,
+            TaskStatus::Todo => 1,
+            TaskStatus::Backlog => 2,
+            TaskStatus::Done => 3,
+        };
+        let mut shown = Vec::new();
+        for project in projects {
+            if !settings.project_ids.is_empty() && !settings.project_ids.contains(&project.id) {
+                continue;
+            }
+            let mut lanes: Vec<Lane> = db::lanes(&connection, &project.id)?
+                .into_iter()
+                .filter(|lane| settings.statuses.contains(&lane.status) && !settings.hidden_lane_ids.contains(&lane.id))
+                .collect();
+            lanes.sort_by_key(|lane| (rank(lane.status), lane.sort_order));
+            let tasks = db::tasks_in_project(&connection, &project.id)?;
+            for lane in lanes {
+                let matching: Vec<TaskItem> = tasks
+                    .iter()
+                    .filter(|task| task.lane_id == lane.id)
+                    .filter(|task| {
+                        settings.assignee_ids.is_empty()
+                            || settings.assignee_ids.contains(&task.assignee_id.clone().unwrap_or_default())
+                    })
+                    .cloned()
+                    .collect();
+                if matching.is_empty() {
+                    continue;
+                }
+                shown.push(NextUpLane {
+                    project_id: project.id.clone(),
+                    lane_id: lane.id.clone(),
+                    total: matching.len() as u32,
+                    tasks: matching.into_iter().take(settings.per_lane as usize).collect(),
+                });
+            }
+        }
+        Ok(shown)
     }
 
     /// The project's pins, in sidebar order.
@@ -1810,6 +1885,85 @@ mod tests {
         assert_eq!(copy.projects(false).unwrap().len(), 1);
         drop(copy);
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn next_up_shows_the_top_of_chosen_lanes_across_projects() {
+        let store = store();
+        let web = store.create_project("Website".into()).unwrap();
+        let home = store.create_project("Home".into()).unwrap();
+        for title in ["Hero", "Footer", "Fonts", "Forms"] {
+            store.create_task(lane(&store, &web, TaskStatus::Todo).id, title.into(), false).unwrap();
+        }
+        let doing = store.create_task(lane(&store, &web, TaskStatus::Todo).id, "Header".into(), true).unwrap();
+        store.set_task_status(doing.id.clone(), TaskStatus::Doing).unwrap();
+        store.create_task(lane(&store, &web, TaskStatus::Backlog).id, "Someday".into(), false).unwrap();
+        store.create_task(lane(&store, &home, TaskStatus::Todo).id, "Paint".into(), false).unwrap();
+
+        // Defaults: In Progress first, then To Do, three each; Backlog and Done left out.
+        let shown = store.next_up().unwrap();
+        let names = |shown: &[NextUpLane]| -> Vec<(String, Vec<String>, u32)> {
+            shown
+                .iter()
+                .map(|lane| {
+                    let name = store
+                        .lanes(lane.project_id.clone())
+                        .unwrap()
+                        .into_iter()
+                        .find(|l| l.id == lane.lane_id)
+                        .unwrap()
+                        .name;
+                    (name, lane.tasks.iter().map(|task| task.title.clone()).collect(), lane.total)
+                })
+                .collect()
+        };
+        assert_eq!(
+            names(&shown),
+            [
+                ("In Progress".to_string(), vec!["Header".to_string()], 1),
+                ("To Do".to_string(), vec!["Hero".into(), "Footer".into(), "Fonts".into()], 4),
+                ("To Do".to_string(), vec!["Paint".to_string()], 1),
+            ]
+        );
+        assert_eq!(shown[2].project_id, home.id);
+
+        // Chosen projects, kinds, hidden lanes, and assignees, saved for every device.
+        let dana = store.create_assignee("Dana".into(), AssigneeKind::Person, String::new()).unwrap();
+        let hero = store.tasks(web.id.clone()).unwrap().into_iter().find(|task| task.title == "Hero").unwrap();
+        store.set_task_assignee(hero.id, Some(dana.id.clone())).unwrap();
+        let settings = NextUpSettings {
+            project_ids: vec![web.id.clone()],
+            statuses: vec![TaskStatus::Todo, TaskStatus::Backlog],
+            hidden_lane_ids: vec![lane(&store, &web, TaskStatus::Backlog).id],
+            per_lane: 5,
+            assignee_ids: vec![dana.id.clone()],
+        };
+        store.set_next_up_settings(settings.clone()).unwrap();
+        assert_eq!(store.next_up_settings().unwrap(), settings);
+        assert_eq!(names(&store.next_up().unwrap()), [("To Do".to_string(), vec!["Hero".to_string()], 1)]);
+
+        // "" is unassigned; settings naming what's gone are ignored.
+        store
+            .set_next_up_settings(NextUpSettings { assignee_ids: vec![String::new()], project_ids: vec![], ..settings })
+            .unwrap();
+        store.delete_project(home.id.clone()).unwrap();
+        assert_eq!(
+            names(&store.next_up().unwrap()),
+            [("To Do".to_string(), vec!["Footer".into(), "Fonts".into(), "Forms".into()], 3)]
+        );
+
+        // A filter naming only what's gone shows everything again rather than nothing.
+        store
+            .set_next_up_settings(NextUpSettings {
+                project_ids: vec![home.id.clone()],
+                assignee_ids: vec!["gone".into()],
+                ..NextUpSettings::default()
+            })
+            .unwrap();
+        assert_eq!(store.next_up().unwrap().len(), 2, "In Progress and To Do of Website");
+
+        assert!(store.set_next_up_settings(NextUpSettings { per_lane: 0, ..NextUpSettings::default() }).is_err());
+        assert!(store.set_next_up_settings(NextUpSettings { statuses: vec![], ..NextUpSettings::default() }).is_err());
     }
 
     #[test]

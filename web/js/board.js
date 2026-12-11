@@ -23,6 +23,9 @@ export class Board {
       connection: "connecting",
       error: null,
       loads: 0,
+      /** Next Up as the server worked it out (`[{project_id, lane_id, tasks, total}]`), and its settings. */
+      nextUp: [],
+      nextUpSettings: null,
       /** The token's scope (`app`, `view`), as the last load found it. */
       scope: null,
     };
@@ -90,6 +93,8 @@ export class Board {
             projects: loaded.projects,
             data: loaded.data,
             assignees: loaded.assignees,
+            nextUp: loaded.nextUp,
+            nextUpSettings: loaded.nextUpSettings,
             loaded: true,
             loads: this.state.loads + 1,
             scope: loaded.scope,
@@ -109,9 +114,11 @@ export class Board {
 
   async loadEverything() {
     const info = await this.api.info();
-    const [assignees, projects] = await this.api.batch([
+    const [assignees, projects, nextUp, nextUpSettings] = await this.api.batch([
       ["assignees", { include_archived: true }],
       ["projects", { include_archived: false }],
+      ["next_up"],
+      ["next_up_settings"],
     ]);
     const calls = [];
     for (const project of projects) {
@@ -124,7 +131,7 @@ export class Board {
       const [lanes, tasks, labels, modules, pins] = results.slice(index * 5, index * 5 + 5);
       data[project.id] = { lanes, tasks, labels, modules, pins };
     });
-    return { projects, data, assignees, revision: info.revision, scope: info.token?.scope ?? null };
+    return { projects, data, assignees, nextUp, nextUpSettings, revision: info.revision, scope: info.token?.scope ?? null };
   }
 
   /**

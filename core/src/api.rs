@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 
 use crate::error::CoreError;
 use crate::model::{
-    Assignee, AssigneeKind, Cycle, Module, NewProject, PinKind, Project, TaskItem, TaskLabel, TaskStatus,
+    Assignee, AssigneeKind, Cycle, Module, NewProject, NextUpSettings, PinKind, Project, TaskItem, TaskLabel,
+    TaskStatus,
 };
 use crate::store::ProjectStore;
 use crate::transfer::ImportMode;
@@ -33,6 +34,8 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "cycles",
     "modules",
     "pins",
+    "next_up",
+    "next_up_settings",
     "data_version",
     "export_json",
     "export_project_json",
@@ -124,6 +127,10 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "pin_item" => to_json(store.pin_item(a.get::<PinKind>("kind")?, a.get("item_id")?)),
         "unpin_item" => to_json(store.unpin_item(a.get::<PinKind>("kind")?, a.get("item_id")?)),
         "move_pin" => to_json(store.move_pin(a.get("id")?, a.get("index")?)),
+
+        "next_up" => to_json(store.next_up()),
+        "next_up_settings" => to_json(store.next_up_settings()),
+        "set_next_up_settings" => to_json(store.set_next_up_settings(a.get::<NextUpSettings>("settings")?)),
 
         "data_version" => to_json(store.data_version()),
         "export_json" => to_json(store.export_json()),

@@ -24,6 +24,7 @@ const FILES: &[(&str, &[u8])] = &[
     ("js/panel.js", include_bytes!("../../web/js/panel.js")),
     ("js/dialogs.js", include_bytes!("../../web/js/dialogs.js")),
     ("js/kiosk.js", include_bytes!("../../web/js/kiosk.js")),
+    ("js/nextup.js", include_bytes!("../../web/js/nextup.js")),
 ];
 
 pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {

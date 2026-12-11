@@ -3,7 +3,10 @@
 // (`&every=60` to change it); `&backlog=1` adds the Backlog lane. A `view` token (it can only read)
 // is enough, and the first visit can carry it once: `#kiosk=WEB&token=obt_…`.
 
+import { nextUpKiosk } from "./nextup.js";
 import { h, icon, statusIcon, priorityIcon, kindIcon, dot, chip, avatar, projectIcon, formatDue, isOverdue } from "./ui.js";
+
+const NEXT_UP = { next: true };
 
 export function startKiosk(app, route, root) {
   const board = app.board;
@@ -17,10 +20,10 @@ export function startKiosk(app, route, root) {
     clock.textContent = new Date().toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
   };
 
-  const projectsShown = () => {
-    const wanted = route.keys.map((key) => board.projectByKey(key)).filter(Boolean);
-    return wanted;
-  };
+  // What takes turns on the screen: projects by key, and "next" for Next Up.
+  const projectsShown = () =>
+    // Lowercase only: project keys are upper case, so a project keyed NEXT stays reachable as NEXT.
+    route.keys.map((key) => (key === "next" ? NEXT_UP : board.projectByKey(key))).filter(Boolean);
 
   const render = () => {
     const state = board.state;
@@ -35,6 +38,20 @@ export function startKiosk(app, route, root) {
       return;
     }
     const project = shown[turn % shown.length];
+    if (project === NEXT_UP) {
+      const stale = state.connection !== "connected" && state.connection !== "connecting";
+      root.replaceChildren(
+        h("div", { class: "kiosk", id: "kiosk" },
+          h("div", { class: "kiosk-head" },
+            icon("next", { class: "kiosk-icon" }),
+            h("h1", { id: "kiosk-title" }, "Next Up"),
+            stale ? h("span", { class: "stale" }, state.connection === "refused" ? "Token refused" : "Reconnecting…") : null,
+            shown.length > 1 ? h("span", { class: "faint" }, `${(turn % shown.length) + 1} of ${shown.length}`) : null,
+            clock),
+          nextUpKiosk(board)));
+      fitCards();
+      return;
+    }
     const data = board.dataOf(project.id);
     const lanes = data.lanes.filter((lane) => showBacklog || lane.status !== "backlog");
     const stale = state.connection !== "connected" && state.connection !== "connecting";
@@ -59,16 +76,22 @@ export function startKiosk(app, route, root) {
             cards);
         }))),
     );
-    // Cards that don't fit give way to a count, so nothing is cut in half.
+    fitCards();
+  };
+
+  // Cards that don't fit give way to a count, so nothing is cut in half.
+  const fitCards = () => {
     requestAnimationFrame(() => {
       for (const cards of root.querySelectorAll(".kiosk .lane-cards")) {
         const bottom = cards.getBoundingClientRect().bottom;
         const all = [...cards.children];
         const hidden = all.filter((node) => node.getBoundingClientRect().bottom > bottom - 28);
         if (hidden.length === 0) continue;
-        const extra = all.length - all.indexOf(hidden[0]);
+        // Count only work items (Next Up mixes in lane names), and drop a lane name left with no item under it.
+        const extra = hidden.filter((node) => node.classList.contains("task-card")).length;
         hidden.forEach((node) => node.remove());
-        cards.append(h("div", { class: "more-cards" }, `+${extra} more`));
+        while (cards.lastElementChild && !cards.lastElementChild.classList.contains("task-card")) cards.lastElementChild.remove();
+        if (extra) cards.append(h("div", { class: "more-cards" }, `+${extra} more`));
       }
     });
   };
@@ -108,7 +131,8 @@ function picker(state, keys) {
     h("div", { class: "kiosk-head" }, h("h1", null, "Kiosk")),
     h("div", { class: "card card-pad column", style: { maxWidth: "560px" } },
       keys.length ? h("div", { class: "error-text" }, `No project with the key ${keys.join(", ")}.`) : null,
-      h("div", { class: "muted" }, "Pick the project this screen shows."),
+      h("div", { class: "muted" }, "Pick what this screen shows."),
+      h("a", { class: "nav-row", href: "#kiosk=next" }, icon("next"), h("span", { class: "grow" }, "Next Up"), h("span", { class: "faint small" }, "across projects")),
       state.projects.map((project) => h("a", { class: "nav-row", href: `#kiosk=${encodeURIComponent(project.key)}` }, projectIcon(project), h("span", { class: "grow" }, project.name), h("span", { class: "faint small" }, project.key)))));
 }
 

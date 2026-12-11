@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    Assignee, Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem, TaskLabel,
-    normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
+    Assignee, Cycle, DEFAULT_PROJECT_ICON, Lane, Module, NextUpSettings, PROJECT_COLORS, Pin, Project, TaskChange,
+    TaskItem, TaskLabel, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
+    validate_date,
 };
 
 const FORMAT: &str = "openboard";
@@ -17,7 +18,7 @@ const FORMAT: &str = "openboard";
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -55,6 +56,9 @@ struct ExportFile {
     history: Vec<TaskChange>,
     #[serde(default)]
     assignees: Vec<Assignee>,
+    /// What Next Up shows. Version 11 and later, in whole exports only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    next_up: Option<NextUpSettings>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -86,6 +90,11 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
             db::task_changes(connection, None)?.into_iter().filter(|c| tasks.contains(&c.task_id)).collect()
         },
         assignees: db::assignees(connection, true)?,
+        // Next Up spans every project, so only a whole export carries it.
+        next_up: match only {
+            Some(_) => None,
+            None => db::setting(connection, db::NEXT_UP)?.and_then(|text| serde_json::from_str(&text).ok()),
+        },
     };
     serde_json::to_string_pretty(&file).map_err(|error| CoreError::Storage { message: error.to_string() })
 }
@@ -214,6 +223,17 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
                 db::delete_pin_for_item(&transaction, pin.kind, &pin.item_id)?;
             }
             db::upsert_pin(&transaction, pin)?;
+        }
+    }
+    // Replace takes the file's Next Up too (none in the file: the defaults); Merge keeps this store's.
+    if mode == ImportMode::Replace {
+        match &file.next_up {
+            Some(settings) => {
+                let text = serde_json::to_string(settings)
+                    .map_err(|error| CoreError::Storage { message: error.to_string() })?;
+                db::set_setting(&transaction, db::NEXT_UP, &text)?;
+            }
+            None => db::delete_setting(&transaction, db::NEXT_UP)?,
         }
     }
     transaction.commit()?;
@@ -400,6 +420,32 @@ mod tests {
         assert_eq!(summary, ImportSummary { projects: 2, tasks: 2 });
         assert_eq!(snapshot(&target), snapshot(&source));
         assert_eq!(target.assignees(true).unwrap(), source.assignees(true).unwrap());
+    }
+
+    #[test]
+    fn whole_exports_carry_next_up_and_replace_takes_it() {
+        let source = seeded_store();
+        let website = source.projects(false).unwrap().remove(0);
+        let settings =
+            NextUpSettings { project_ids: vec![website.id.clone()], per_lane: 5, ..NextUpSettings::default() };
+        source.set_next_up_settings(settings.clone()).unwrap();
+
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(source.export_json().unwrap(), ImportMode::Replace).unwrap();
+        assert_eq!(target.next_up_settings().unwrap(), settings);
+
+        // A project's own export doesn't carry it, and Merge keeps the store's.
+        assert!(!source.export_project_json(website.id).unwrap().contains("next_up"));
+        let other = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let own = NextUpSettings { per_lane: 9, ..NextUpSettings::default() };
+        other.set_next_up_settings(own.clone()).unwrap();
+        other.import_json(source.export_json().unwrap(), ImportMode::Merge).unwrap();
+        assert_eq!(other.next_up_settings().unwrap(), own);
+
+        // A file without it (older, or never customized) puts the defaults back on Replace.
+        let plain = ProjectStore::open(IN_MEMORY.into()).unwrap().export_json().unwrap();
+        target.import_json(plain, ImportMode::Replace).unwrap();
+        assert_eq!(target.next_up_settings().unwrap(), NextUpSettings::default());
     }
 
     #[test]
