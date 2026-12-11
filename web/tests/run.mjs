@@ -174,6 +174,7 @@ try {
     await eventually("the box is ticked", async () => (await taskOf("OB", 1)).notes.includes("- [x] first step"));
     // Ctrl B in the editor saves after the pause, with the editor still open.
     await page.click("#panel-notes-view h2");
+    await page.waitForSelector("#panel-notes:focus");
     await page.evaluate(() => { const editor = document.getElementById("panel-notes"); editor.setSelectionRange(3, 7); });
     await page.keyboard.press("Control+b");
     await eventually("the bold saved", async () => (await taskOf("OB", 1)).notes.startsWith("## **Plan**"));
