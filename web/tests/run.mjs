@@ -195,6 +195,25 @@ try {
     await page.waitForSelector("#panel-title");
   });
 
+  await step("leaving the page doesn't race a fresher copy past an older one", async () => {
+    // A save of this item is on its way (slowly) when the page closes: the typing then waits its
+    // turn, so the older save can't land after it and put the old text back.
+    const slow = async (route) => { await new Promise((resolve) => setTimeout(resolve, 1500)); await route.continue().catch(() => {}); };
+    await page.route("**/api/v1/call/update_task", slow);
+    let sent = 0;
+    const count = (request) => { if (request.url().endsWith("/update_task")) sent += 1; };
+    page.on("request", count);
+    await page.selectOption("#panel-type", "feature");
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.fill("#panel-title", "Typed while a save was on its way");
+    await page.reload();
+    page.off("request", count);
+    await page.unroute("**/api/v1/call/update_task", slow);
+    if (sent !== 1) throw new Error(`${sent} copies of the item were sent`);
+    await eventually("the earlier save landed", async () => (await taskOf("OB", 1)).kind === "feature");
+    await page.waitForSelector("#panel-title");
+  });
+
   await step("shows the history, naming the token", async () => {
     // One click leaves the notes editor and opens History.
     await page.click("#panel-notes-view");

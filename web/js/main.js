@@ -450,7 +450,9 @@ window.addEventListener("beforeunload", (event) => {
   app.panel?.saveAll();
   // The queue may be busy with a load, and the page can close before the save's turn comes, so the
   // item as it is now (typing included) goes straight out too, in a request that outlives the page.
-  const task = dirty && id ? app.board.task(id) : null;
+  // Not while an older copy of the same item is on its way: that one could land after it and put the
+  // old text back. Then the queue keeps the order, and the browser asks before leaving.
+  const task = dirty && id && app.board.savingTask !== id ? app.board.task(id) : null;
   if (task) app.api.request("/api/v1/call/update_task", { task }).catch(() => {});
   if (dirty || app.board.pending > 0) {
     event.preventDefault();

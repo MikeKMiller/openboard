@@ -30,6 +30,8 @@ export class Board {
     this.edits = 0;
     this.refreshQueued = false;
     this.seenRevision = 0;
+    /** The work item whose whole saved copy (`update_task`) is on its way right now, if any. */
+    this.savingTask = null;
     this.stopper = new AbortController();
   }
 
@@ -241,7 +243,16 @@ export class Board {
         const apply = this.withTask(id, (task) => (sent = { ...change(task) }));
         return apply(state);
       },
-      (api) => (sent ? api.call("update_task", { task: sent }) : null),
+      async (api) => {
+        if (!sent) return;
+        // Known while on its way, so leaving the page doesn't race a fresher copy past it.
+        this.savingTask = id;
+        try {
+          await api.call("update_task", { task: sent });
+        } finally {
+          this.savingTask = null;
+        }
+      },
     );
   }
 
