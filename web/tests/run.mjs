@@ -179,6 +179,9 @@ try {
   });
 
   await step("shows the history, naming the token", async () => {
+    // One click leaves the notes editor and opens History.
+    await page.click("#panel-notes-view");
+    await page.waitForSelector("#panel-notes:focus");
     await page.click("#panel-tab-history");
     await page.waitForSelector("#panel-history .history-row");
     const text = await page.textContent("#panel-history");

@@ -150,8 +150,28 @@ function takeTokenFromAddress() {
 
 const root = document.getElementById("app");
 
+// A rebuild while a button is held would take away the element being clicked: leaving a field
+// saves it on mousedown, and the click lands on mouseup. Rebuilds wait for the button to come up
+// (the click runs first, on the page it was aimed at).
+let pointerDown = false;
+let renderWaiting = false;
+document.addEventListener("pointerdown", () => { pointerDown = true; }, true);
+function released() {
+  pointerDown = false;
+  if (renderWaiting) {
+    renderWaiting = false;
+    setTimeout(render, 0);
+  }
+}
+for (const type of ["pointerup", "pointercancel", "dragend"]) document.addEventListener(type, released, true);
+window.addEventListener("blur", released);
+
 function render() {
   if (!app.board || app.kiosk) return;
+  if (pointerDown) {
+    renderWaiting = true;
+    return;
+  }
   app.route = parseRoute();
   if (app.route.page === "kiosk") return;
   const state = app.board.state;
