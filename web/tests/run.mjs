@@ -172,6 +172,13 @@ try {
     if (href !== "https://example.com/blob/main/__init__.py") throw new Error(`The link points to ${href}`);
     await page.click("#panel-notes-view input[data-line='1']");
     await eventually("the box is ticked", async () => (await taskOf("OB", 1)).notes.includes("- [x] first step"));
+    // Ctrl B in the editor saves after the pause, with the editor still open.
+    await page.click("#panel-notes-view h2");
+    await page.evaluate(() => { const editor = document.getElementById("panel-notes"); editor.setSelectionRange(3, 7); });
+    await page.keyboard.press("Control+b");
+    await eventually("the bold saved", async () => (await taskOf("OB", 1)).notes.startsWith("## **Plan**"));
+    if (!(await page.evaluate(() => document.activeElement?.id === "panel-notes"))) throw new Error("The editor lost focus");
+    await page.click("#panel-identifier");
   });
 
   await step("typing isn't lost when the page closes before the pause", async () => {

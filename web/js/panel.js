@@ -213,7 +213,8 @@ export class Panel {
           if ((event.metaKey || event.ctrlKey) && (event.key === "b" || event.key === "i")) {
             event.preventDefault();
             wrapSelection(event.target, event.key === "b" ? "**" : "*");
-            this.notes = event.target.value;
+            // Setting the value sends no input event; send one, so the save waits its pause like typing.
+            event.target.dispatchEvent(new Event("input", { bubbles: true }));
           }
         },
         onblur: () => {
