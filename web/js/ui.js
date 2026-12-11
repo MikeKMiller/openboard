@@ -328,6 +328,8 @@ export function showDialog(build, options = {}) {
   const dialog = h("div", { class: ["dialog", options.wide && "wide", options.class], role: "dialog", "aria-modal": "true" });
   const overlay = h("div", { class: "overlay", onmousedown: (event) => { if (event.target === overlay) close(); } }, dialog);
   const keys = (event) => {
+    // Escape while an input method is composing cancels the composition, not the dialog.
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape" && !document.querySelector(".menu")) {
       event.preventDefault();
       event.stopPropagation();

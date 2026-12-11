@@ -24,7 +24,9 @@ function inline(text) {
     return `\u0000${kept.length - 1}\u0000`;
   };
   const anchor = (href, label) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`;
-  let html = escape(text)
+  // The placeholders are NUL-number-NUL, so a NUL in the note itself is replaced first: the note can't
+  // spell a placeholder, and restoring always ends.
+  let html = escape(text.replace(/\u0000/g, "\uFFFD"))
     .replace(/`([^`]+)`/g, (_, code) => keep(`<code>${code}</code>`))
     .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g, (_, label, href) => keep(anchor(href, emphasis(label))))
     .replace(/(^|[\s(])((?:https?:\/\/)[^\s<\u0000]+[^\s<.,;:!?)\u0000])/g, (_, before, href) => before + keep(anchor(href, href)));

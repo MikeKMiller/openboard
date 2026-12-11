@@ -243,6 +243,9 @@ try {
     await page.keyboard.press("Escape");
     await page.keyboard.press("c");
     await page.fill("#new-title", "Try the web app");
+    // Escape that cancels an input method's composition leaves the dialog open.
+    await page.evaluate(() => document.getElementById("new-title").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true })));
+    if (!(await page.$("#new-title"))) throw new Error("A composing Escape closed the dialog");
     await page.selectOption("#new-priority", "high");
     // The labels picker opens over the form, which stays with its draft.
     await page.click("#new-labels");
@@ -358,6 +361,12 @@ try {
     await page.click("button[type=submit]:has-text('Import')");
     // Merge puts the file's version back over the same project.
     await eventually("the file's name is back", async () => (await projectByKey("JP")).name === project.name);
+  });
+
+  await step("notes that look like the renderer's own markers still show", async () => {
+    await ok("update_task", { task: { ...(await taskOf("OB", 2)), notes: "`\u00000\u0000` and **bold**" } });
+    await page.goto(`${base}/#/p/OB/board/2`);
+    await page.waitForSelector("#panel-notes-view strong", { timeout: 5000 });
   });
 
   await step("adds a person", async () => {
