@@ -122,6 +122,58 @@ pub struct Pin {
     pub sort_order: i64,
 }
 
+/// What Next Up shows: the first work items of chosen lanes, across projects, on one page. Kept in
+/// the store, so every device shows the same page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct NextUpSettings {
+    /// The projects shown, in project order; empty shows every project.
+    #[serde(default)]
+    pub project_ids: Vec<String>,
+    /// The kinds of lane shown. In Progress and To Do unless chosen.
+    #[serde(default = "NextUpSettings::default_statuses")]
+    pub statuses: Vec<TaskStatus>,
+    /// Lanes left out even when their kind is shown.
+    #[serde(default)]
+    pub hidden_lane_ids: Vec<String>,
+    /// Work items shown from the top of each lane, 1 to 50.
+    #[serde(default = "NextUpSettings::default_per_lane")]
+    pub per_lane: u32,
+    /// Only items given to these people or agents (`""` for unassigned items); empty shows everyone's.
+    #[serde(default)]
+    pub assignee_ids: Vec<String>,
+}
+
+impl NextUpSettings {
+    fn default_statuses() -> Vec<TaskStatus> {
+        vec![TaskStatus::Doing, TaskStatus::Todo]
+    }
+
+    fn default_per_lane() -> u32 {
+        3
+    }
+}
+
+impl Default for NextUpSettings {
+    fn default() -> Self {
+        Self {
+            project_ids: Vec::new(),
+            statuses: Self::default_statuses(),
+            hidden_lane_ids: Vec::new(),
+            per_lane: Self::default_per_lane(),
+            assignee_ids: Vec::new(),
+        }
+    }
+}
+
+/// One lane on Next Up: its first work items that pass the settings, and how many there are in all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct NextUpLane {
+    pub project_id: String,
+    pub lane_id: String,
+    pub tasks: Vec<TaskItem>,
+    pub total: u32,
+}
+
 /// Theme colors as stored: `#RRGGBB` in upper case, at most three.
 pub(crate) fn normalized_theme_colors(colors: &[String]) -> Result<Vec<String>, CoreError> {
     if colors.len() > MAX_THEME_COLORS {

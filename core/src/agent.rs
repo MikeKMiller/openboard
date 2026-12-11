@@ -131,6 +131,11 @@ pub const TOOLS: &[Tool] = &[
         schema: || json!({ "type": "object", "properties": {} }),
     },
     Tool {
+        name: "next_up",
+        description: "What's next across projects: the first work items of each lane the user chose for Next Up (In Progress and To Do unless set otherwise), project by project, In Progress lanes first. Use it to pick what to work on.",
+        schema: || json!({ "type": "object", "properties": {} }),
+    },
+    Tool {
         name: "create_project",
         description: "Create a project. It gets the default lanes (Backlog, To Do, In Progress, Done). key is the id prefix (WEB in WEB-12); empty picks one from the name. color is a palette name: indigo, blue, teal, green, yellow, orange, red, pink, purple, gray.",
         schema: || {
@@ -343,6 +348,7 @@ pub fn call(store: &Arc<ProjectStore>, tool: &str, args: &Value) -> Result<Value
     match tool {
         "list_projects" => list_projects(store),
         "list_assignees" => list_assignees(store),
+        "next_up" => next_up(store),
         "create_project" => create_project(store, &args),
         "update_project" => update_project(store, &args),
         "archive_project" => set_project_archived(store, &args, true),
@@ -577,6 +583,31 @@ fn assignee_filter(store: &ProjectStore, args: &Args) -> Result<Option<Option<St
     let assignees: Vec<Assignee> =
         store.assignees(true)?.into_iter().map(|assignee| Assignee { archived: false, ..assignee }).collect();
     Ok(Some(assignee_id(&assignees, &name)?))
+}
+
+fn next_up(store: &ProjectStore) -> Result<Value, CoreError> {
+    let mut contexts: Vec<Context> = Vec::new();
+    let mut shown = Vec::new();
+    for lane in store.next_up()? {
+        if !contexts.iter().any(|context| context.project.id == lane.project_id) {
+            let project = store
+                .projects(false)?
+                .into_iter()
+                .find(|project| project.id == lane.project_id)
+                .ok_or_else(|| CoreError::not_found(&lane.project_id))?;
+            contexts.push(Context::load(store, project)?);
+        }
+        let context = contexts.iter().find(|context| context.project.id == lane.project_id).expect("loaded above");
+        let lane_name = context.lanes.iter().find(|item| item.id == lane.lane_id).map(|item| item.name.clone());
+        shown.push(json!({
+            "project": context.project.key,
+            "project_name": context.project.name,
+            "lane": lane_name,
+            "total": lane.total,
+            "items": lane.tasks.iter().map(|task| context.task_json(task, false)).collect::<Vec<_>>(),
+        }));
+    }
+    Ok(json!(shown))
 }
 
 fn list_assignees(store: &ProjectStore) -> Result<Value, CoreError> {
@@ -1162,7 +1193,8 @@ fn update_assignee(store: &ProjectStore, args: &Args) -> Result<Value, CoreError
 // MARK: MCP
 
 /// The tools that only read, for agents that may look but not change anything.
-pub const READ_ONLY_TOOLS: &[&str] = &["list_projects", "list_tasks", "get_task", "search_tasks", "list_assignees"];
+pub const READ_ONLY_TOOLS: &[&str] =
+    &["list_projects", "list_tasks", "get_task", "search_tasks", "list_assignees", "next_up"];
 
 /// Answers one MCP (JSON-RPC 2.0) message. Notifications get no answer.
 pub fn handle_mcp(store: &Arc<ProjectStore>, message: &Value) -> Option<Value> {
@@ -1308,6 +1340,7 @@ pub fn parse_command(args: &[String]) -> Result<Command, CoreError> {
         "mcp" => return Ok(Command::Mcp),
         "projects" => "list_projects",
         "assignees" | "people" => "list_assignees",
+        "next" | "next-up" => "next_up",
         "tool" => {
             need(1, "tool <NAME> [--field value]…  (any MCP tool, like create_label --project WEB --name Bug)")?;
             let name = positional[0].replace('-', "_");
@@ -1553,6 +1586,22 @@ mod tests {
         assert!(
             history.as_array().unwrap().iter().any(|change| change["field"] == "assignee" && change["to"] == "Claude")
         );
+    }
+
+    #[test]
+    fn next_up_names_projects_lanes_and_items() {
+        let store = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        run(&store, "create_project", json!({ "name": "Website", "key": "WEB" })).unwrap();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Hero", "status": "todo" })).unwrap();
+        run(&store, "create_task", json!({ "project": "WEB", "title": "Header", "status": "doing" })).unwrap();
+        let shown = run(&store, "next_up", json!({})).unwrap();
+        assert_eq!(shown[0]["project"], "WEB");
+        assert_eq!(shown[0]["lane"], "In Progress");
+        assert_eq!(shown[0]["items"][0]["id"], "WEB-2");
+        assert_eq!(shown[1]["lane"], "To Do");
+        assert_eq!(shown[1]["total"], 1);
+        assert!(READ_ONLY_TOOLS.contains(&"next_up"));
+        assert_eq!(parse_command(&argv("next")).unwrap(), Command::Tool("next_up", json!({})));
     }
 
     #[test]
@@ -1811,6 +1860,7 @@ mod tests {
                 "create_task",
                 "update_task",
                 "list_assignees",
+                "next_up",
                 "create_project",
                 "update_project",
                 "archive_project",

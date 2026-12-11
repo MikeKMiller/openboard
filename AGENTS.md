@@ -34,6 +34,7 @@ openboard tasks WEB [--status doing] [--label Bug] [--module Launch] [--assignee
 openboard show WEB-12                               one item with notes and change history
 openboard search "header bug" [--limit 20]          search every project
 openboard assignees                                 people and agents, with open item counts
+openboard next                                      Next Up: the first items of the chosen lanes, across projects
 openboard add WEB "Title" [--notes …] [--status todo] [--priority high] [--type bug]
               [--due 2026-12-01] [--label Bug] [--label Design] [--module Launch] [--assignee Dana] [--top]
 openboard edit WEB-12 [--title …] [--notes …] [--append-notes …] [--status doing]
@@ -62,7 +63,7 @@ change some. `--append-notes` adds a paragraph to the notes; prefer it to rewrit
 ## MCP
 
 Add it to Claude Code with `claude mcp add openboard -- openboard mcp`. Tools: `list_projects`,
-`list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `list_assignees`,
+`list_tasks`, `get_task`, `search_tasks`, `create_task`, `update_task`, `list_assignees`, `next_up`,
 `archive_task`, `restore_task`; and for setting up: `create_project`, `update_project`,
 `archive_project`, `restore_project`, `create_lane`, `update_lane`, `delete_lane`, `create_label`,
 `update_label`, `delete_label`, `create_module`, `update_module`, `delete_module`,
@@ -77,6 +78,7 @@ or run `openboard mcp` with `OPENBOARD_SERVER` and `OPENBOARD_TOKEN` set.
 ## Good habits
 
 - Read before you write: `show` the task, or `tasks` the lane, so you don't duplicate work.
+- To pick what to work on, `next` (`next_up`) lists what the user chose to see next across projects.
 - Keep titles short and put detail in notes. Add what you did with `append_notes`.
 - Move a task to `doing` when you start it and to `done` when it's finished. If your token acts as
   an assignee, take the item first (`--assignee me`), so the board shows who is on it.
@@ -186,7 +188,7 @@ core and the same SQLite file format. Its parity checklist is `windows/PARITY.md
 
 - `js/api.js` HTTP: `call`, `batch` (50 per request), `info`, and `listen`, the event stream read with `fetch` (EventSource can't send a token). `js/board.js` the model, with the Windows and Android rules: work runs in order through one promise chain (`enqueue`), a refresh loads every project in one batch and is dropped if it started before an edit or lands while edits are in flight, edits change `state` first and send after (`write`; `editTask` changes the item as it is now), `change` waits for the server and refreshes after, `ask` is for calls that need an answer. `state.loads` counts applied refreshes; lists loaded on their own (archived items and projects) reload on it.
 - `js/main.js` the shell, the address, keys, and rendering. Where you are is the address (`#/p/WEB/board/12`; `#/people`, `#/archived`, `#/settings`, `#/p/WEB/settings`, `#/p/WEB/archived`), so reload and links keep it. `render` rebuilds the page from the state on every change, keeping scroll positions (`data-scroll`) and focus (by element `id`); while a text area in the work item panel has focus, it rebuilds everything but the panel. `#token=…` is taken once from the address into storage.
-- `js/pages.js` Home, a project's Overview, Board (drag and drop with the HTML5 API; the index sent counts every item in the lane but the moved one, filtered out or not), List, Modules, Labels, Project Settings, archived items, People, archived projects, and Settings. `js/panel.js` the work item panel (Details and History; title and notes save after a 2 s pause, on Enter or leaving the field). `js/dialogs.js` every dialog and the Ctrl K palette. `js/ui.js` the element builder `h`, icons (strokes on a 16 by 16 grid), chips, avatars, menus, dialogs, and dates; one menu or dialog open at a time. `js/markdown.js` renders notes after escaping them, so notes never add HTML. `js/kiosk.js` the kiosk (`#kiosk=WEB[,OB]&every=30&backlog=1`).
+- `js/pages.js` Home, a project's Overview, Board (drag and drop with the HTML5 API; the index sent counts every item in the lane but the moved one, filtered out or not), List, Modules, Labels, Project Settings, archived items, People, archived projects, and Settings. `js/panel.js` the work item panel (Details and History; title and notes save after a 2 s pause, on Enter or leaving the field). `js/dialogs.js` every dialog and the Ctrl K palette. `js/ui.js` the element builder `h`, icons (strokes on a 16 by 16 grid), chips, avatars, menus, dialogs, and dates; one menu or dialog open at a time. `js/markdown.js` renders notes after escaping them, so notes never add HTML. `js/kiosk.js` the kiosk (`#kiosk=WEB[,OB]&every=30&backlog=1`; `next` among the keys shows Next Up). `js/nextup.js` Next Up (`#/next`): the server works it out (`next_up`, from `NextUpSettings` it keeps in the `setting` table, so every device shows the same page), the page shows those items as they are now, and Customize saves `set_next_up_settings`.
 - Kiosk screens use `view` tokens (`Scope::View` in `server/src/tokens.rs`): the read-only store methods through `call` and `batch` (not exports), `info`, and `events`; no tools, no MCP. A token of that scope opens the kiosk whatever the address.
 - Colors are CSS variables for light and dark (`app.css`), following the system unless Settings picks one; project palette names map to `--indigo` and the rest. The project's theme colors tint the page.
 - Check: `(cd server && cargo build --release) && node web/tests/run.mjs` drives the app in Chromium against a real server (sample data imported), checks the server's data after each step, and writes light and dark screenshots to `web/tests/screenshots/`; look at them after every UI change. CI runs it in `.github/workflows/server.yml`.

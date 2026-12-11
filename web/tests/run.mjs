@@ -375,6 +375,29 @@ try {
     await page.waitForSelector("#panel-notes-view strong", { timeout: 5000 });
   });
 
+  await step("Next Up shows the next items across projects, as customized for every device", async () => {
+    await page.goto(`${base}/#/next`);
+    await page.waitForSelector("#next-up .next-up-project");
+    const projects = await page.locator("#next-up .next-up-project").count();
+    if (projects < 3) throw new Error(`Next Up shows ${projects} projects`);
+    await page.click("#next-up-customize");
+    await page.uncheck("#next-up-kind-todo");
+    await page.fill("#next-up-per-lane", "1");
+    await page.click("button[type=submit]:has-text('Save')");
+    await eventually("saved on the server", async () => {
+      const settings = await ok("next_up_settings");
+      return settings.statuses.join() === "doing" && settings.per_lane === 1;
+    });
+    await page.waitForFunction(() => [...document.querySelectorAll("#next-up .list-row")].length > 0 &&
+      [...document.querySelectorAll("#next-up .next-up-project")].every((card) => card.querySelectorAll(".list-row").length <= 2));
+    const shown = await ok("next_up");
+    if (shown.some((lane) => lane.tasks.length > 1)) throw new Error("More than one item per lane");
+    // Clicking an item opens it on its project's board.
+    await page.click("#next-up .list-row >> nth=0");
+    await page.waitForSelector("#panel-title");
+    await ok("set_next_up_settings", { settings: { project_ids: [], statuses: ["doing", "todo"], hidden_lane_ids: [], per_lane: 3, assignee_ids: [] } });
+  });
+
   await step("adds a person", async () => {
     await page.goto(`${base}/#/people`);
     await page.click("#add-person");
@@ -422,6 +445,13 @@ try {
     if (!refused.error) throw new Error("A view token could delete");
   });
 
+  await step("the kiosk shows Next Up", async () => {
+    await kiosk.goto(`${base}/#kiosk=next`);
+    await kiosk.waitForSelector("#kiosk-title:has-text('Next Up')");
+    await kiosk.waitForSelector(".kiosk-next-up .task-card");
+    await kiosk.screenshot({ path: join(shots, "kiosk-next-up.png") });
+  });
+
   await step("a view token opened while the server was out of reach still ends up in the kiosk", async () => {
     const screen = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page2 = await screen.newPage();
@@ -432,7 +462,7 @@ try {
       return route.continue();
     });
     await page2.goto(`${base}/#token=${viewToken}`);
-    await page2.waitForSelector("text=Pick the project this screen shows", { timeout: 10000 });
+    await page2.waitForSelector("text=Pick what this screen shows", { timeout: 10000 });
     await screen.close();
   });
 
@@ -455,6 +485,7 @@ try {
       await shoot("#/p/OB/labels", ".manage-row", "labels");
       await shoot("#/p/OB/settings", "#add-lane", "project-settings");
       await shoot("#/people", "#people", "people");
+      await shoot("#/next", "#next-up", "next-up");
       await shoot("#/settings", "#theme", "settings");
       await page.keyboard.press("Control+k");
       await page.fill("#palette-input", "board");

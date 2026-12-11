@@ -54,6 +54,10 @@ token, and every change records who made it.
 - **Projects as spaces.** The sidebar shows one project at a time: Overview, Board, Modules, and
   Labels, then pins and folding sections. Each project has its own theme and icon.
 - **Home**: what's overdue, due this week, and in progress across every project.
+- **Next Up**: one page with the next work items of every project, from the lanes you choose (In
+  Progress and To Do unless you pick others), for the people you choose. Its settings live on the
+  server, so every device shows the same page; agents read it too (`next_up`). In the web app for
+  now.
 - **Search** across every project (titles, ids, notes, labels, modules, assignees), plus a command bar.
 - **Archive** work items: off the board and out of search, history kept, back in a click.
 - **Your data**: import and export everything or one project as JSON; the server keeps 30 daily
@@ -140,7 +144,7 @@ The phone app manages your projects as the desktop does:
 Open the server's app API address in a browser (for example `http://openboard.internal:8410`, inside
 Pangolin) and enter a token for that browser. It does what the desktop app does:
 
-- **Home**, and each project's **Overview, Board, List, Modules, and Labels**. Drag cards between
+- **Home**, **Next Up**, and each project's **Overview, Board, List, Modules, and Labels**. Drag cards between
   lanes; open one for every field, Markdown notes (tick checklists in place), and its history.
 - **Projects:** create, edit, reorder, archive, restore, and delete; **Project Settings** for lanes,
   labels, and modules. **People and agents**, **archived items**, **Filters**, and **Ctrl K** search
@@ -148,7 +152,8 @@ Pangolin) and enter a token for that browser. It does what the desktop app does:
 - **Settings:** light, dark, or the system's look; export everything or one project, and import.
 - **Kiosk:** `http://…:8410/#kiosk=WEB` shows one project's lanes on a wall screen, big and with
   nothing to click, and follows changes within a second. `#kiosk=WEB,HOME` takes turns every 30
-  seconds (`&every=60` to change it), `&backlog=1` adds the Backlog lane. Give the screen a token
+  seconds (`&every=60` to change it), `&backlog=1` adds the Backlog lane, and `#kiosk=next` shows
+  Next Up. Give the screen a token
   that can only read: `openboard-server token create "Hall screen" --scope view`. The first visit can
   carry it once (`#kiosk=WEB&token=obt_…`); it is kept in the browser and taken out of the address.
 

@@ -330,6 +330,7 @@ export function palette() {
       { label: "New Work Item", hint: "C", icon: icon("plus"), run: () => newTask() },
       { label: "New Project", icon: icon("folder"), run: () => projectDialog(null) },
       { label: "Go Home", icon: icon("home"), run: () => app.go("#/") },
+      { label: "Next Up", icon: icon("next"), run: () => app.go("#/next") },
       { label: "People and Agents", icon: icon("people"), run: () => app.go("#/people") },
       { label: "Archived Projects", icon: icon("archive"), run: () => app.go("#/archived") },
       { label: "Settings", icon: icon("gear"), run: () => app.go("#/settings") },

@@ -21,6 +21,7 @@ const MIGRATIONS: &[Migration] = &[
     add_task_archive,
     add_history_source,
     add_assignees,
+    add_settings,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -287,6 +288,34 @@ fn add_assignees(conn: &Connection) -> Result<(), CoreError> {
         ALTER TABLE task ADD COLUMN assignee_id TEXT REFERENCES assignee(id) ON DELETE SET NULL;
         CREATE INDEX task_by_assignee ON task (assignee_id);
         ",
+    )?;
+    Ok(())
+}
+
+/// Settings kept with the data, so every device shares them (Next Up), as JSON under a name.
+fn add_settings(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        CREATE TABLE setting (
+            name   TEXT PRIMARY KEY,
+            value  TEXT NOT NULL
+        );
+        ",
+    )?;
+    Ok(())
+}
+
+pub(crate) const NEXT_UP: &str = "next_up";
+
+pub(crate) fn setting(conn: &Connection, name: &str) -> Result<Option<String>, CoreError> {
+    use rusqlite::OptionalExtension;
+    Ok(conn.query_row("SELECT value FROM setting WHERE name = ?1", [name], |row| row.get(0)).optional()?)
+}
+
+pub(crate) fn set_setting(conn: &Connection, name: &str, value: &str) -> Result<(), CoreError> {
+    conn.execute(
+        "INSERT INTO setting (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+        [name, value],
     )?;
     Ok(())
 }
