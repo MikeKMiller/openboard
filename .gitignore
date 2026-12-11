@@ -18,3 +18,8 @@
 /.claude/
 /site/clips/
 /tools/rename.sh
+
+# Web app tests
+/web/tests/node_modules/
+/web/tests/screenshots/
+/web/tests/package*.json

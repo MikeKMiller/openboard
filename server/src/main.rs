@@ -4,6 +4,7 @@
 mod app;
 mod backup;
 mod tokens;
+mod web;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -20,7 +21,8 @@ openboard-server: the OpenBoard store behind HTTP, for the apps and for agents.
 Commands:
   serve                              run the server
   token create <name> [--scope S] [--as A]
-                                     make a token; S is app (default), agent, or agent-read;
+                                     make a token; S is app (default), agent, agent-read,
+                                     or view (read-only, for a kiosk screen);
                                      A is the person or agent it acts as (its me), added if new
   token list                         list tokens (never their secrets)
   token revoke <name>                stop a token from working
@@ -171,7 +173,7 @@ fn token_arguments(rest: &[&str]) -> Result<(String, Scope, Option<String>), Str
 }
 
 /// The assignee a new token acts as: the existing one with this name, or a new one (an agent for agent
-/// tokens, a person for app tokens). Returns its id, which the token keeps, and its name.
+/// tokens, a person for app and view tokens). Returns its id, which the token keeps, and its name.
 fn tied_assignee(settings: &Settings, wanted: &str, scope: Scope) -> Result<(String, String), String> {
     let store = open_store(settings)?;
     let wanted = wanted.trim();
@@ -183,7 +185,7 @@ fn tied_assignee(settings: &Settings, wanted: &str, scope: Scope) -> Result<(Str
     {
         return Ok((found.id, found.name));
     }
-    let kind = if scope == Scope::App { AssigneeKind::Person } else { AssigneeKind::Agent };
+    let kind = if matches!(scope, Scope::App | Scope::View) { AssigneeKind::Person } else { AssigneeKind::Agent };
     let made = store.create_assignee(wanted.to_string(), kind, String::new()).map_err(|error| error.to_string())?;
     println!("Added {} {} to People.", if kind == AssigneeKind::Agent { "the agent" } else { "the person" }, made.name);
     Ok((made.id, made.name))

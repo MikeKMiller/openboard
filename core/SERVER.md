@@ -32,6 +32,9 @@ Status: in progress.
   lanes, labels, and modules (add, change, reorder, delete), and people and agents (add, change,
   archive), as MCP tools and through `openboard tool <name>`. Deleting work items and projects stays
   out of reach: agents archive.
+- **The web app:** `web/`, served by the server on the app API's port, with the desktop's pages and
+  a kiosk view (`#kiosk=WEB`) for wall screens. `view` tokens read through the app API and nothing
+  else.
 - **Not built yet:**
   - the rest of phase 3:
     - editing turned off while the server is out of reach

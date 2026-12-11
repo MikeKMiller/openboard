@@ -1,5 +1,5 @@
-# The OpenBoard server image. Build it from the repository root, since it needs core/ and AGENTS.md
-# (the agent guide built into the binary):
+# The OpenBoard server image. Build it from the repository root, since it needs core/, AGENTS.md
+# (the agent guide built into the binary), and web/ (the web app, built into the binary too):
 #
 #   docker build -f server/Dockerfile -t openboard-server .
 #
@@ -11,6 +11,7 @@ WORKDIR /src
 COPY AGENTS.md ./
 COPY core ./core
 COPY server ./server
+COPY web ./web
 RUN cd server && cargo build --release --locked \
  && cd ../core && cargo build --release --locked --bin openboard \
  && strip /src/core/target/release/openboard

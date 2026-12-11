@@ -12,6 +12,7 @@ shows the same board, and your AI agents work on it too.</p>
   <a href="#the-server-on-unraid">Server (Unraid app)</a> ·
   <a href="#the-windows-app">Windows app</a> ·
   <a href="#the-android-app">Android app</a> ·
+  <a href="#the-web-app">Web app</a> ·
   <a href="#agents">Agents</a> ·
   <a href="#build-from-source">Build from source</a>
 </p>
@@ -26,14 +27,15 @@ token, and every change records who made it.
 
 ```text
  Windows PCs ─── Pangolin (private) ───▶  OpenBoard server  ◀─── Pangolin (public, /mcp only) ─── agents
- Android phone ──┘                         Unraid app, :8410 app API
-                                           :8411 MCP for agents
+ Android phone ──┤                         Unraid app, :8410 app API and web app
+ Browsers ───────┘                         :8411 MCP for agents
                                            one SQLite file, daily backups
 ```
 
 - **The server** holds every project. It is an Unraid app: one container, set up from its template.
-- **The Windows and Android apps** keep no data of their own. It connects to the server at start, shows changes
-  from other devices and agents within a second, and shows your edits at once while it sends them.
+- **The Windows, Android, and web apps** keep no data of their own. Each connects to the server, shows
+  changes from other devices and agents within a second, and shows your edits at once while it sends
+  them. The web app is served by the server itself, on the app API's port.
 - **Agents** (Claude, Codex, any MCP client) use the server's MCP endpoint with their own token.
   They can do what you can in the app: work items, projects, lanes, labels, modules, and people.
   They archive instead of deleting work items and projects, and each change they make is named in
@@ -133,6 +135,25 @@ The phone app manages your projects as the desktop does:
   the old app uninstalled first.
 - **Needs** Android 8 or later. Material You colors, light and dark as the phone is.
 
+## The web app
+
+Open the server's app API address in a browser (for example `http://openboard.internal:8410`, inside
+Pangolin) and enter a token for that browser. It does what the desktop app does:
+
+- **Home**, and each project's **Overview, Board, List, Modules, and Labels**. Drag cards between
+  lanes; open one for every field, Markdown notes (tick checklists in place), and its history.
+- **Projects:** create, edit, reorder, archive, restore, and delete; **Project Settings** for lanes,
+  labels, and modules. **People and agents**, **archived items**, **Filters**, and **Ctrl K** search
+  and commands.
+- **Settings:** light, dark, or the system's look; export everything or one project, and import.
+- **Kiosk:** `http://…:8410/#kiosk=WEB` shows one project's lanes on a wall screen, big and with
+  nothing to click, and follows changes within a second. `#kiosk=WEB,HOME` takes turns every 30
+  seconds (`&every=60` to change it), `&backlog=1` adds the Backlog lane. Give the screen a token
+  that can only read: `openboard-server token create "Hall screen" --scope view`. The first visit can
+  carry it once (`#kiosk=WEB&token=obt_…`); it is kept in the browser and taken out of the address.
+
+The token stays in the browser's storage; Settings › Use Another Token forgets it.
+
 ## Agents
 
 Make an agent token on the server, then connect any MCP client to the server's MCP endpoint:
@@ -168,6 +189,15 @@ cargo run -- --data /tmp/openboard serve
 docker build -f server/Dockerfile -t openboard-server .   # the image, from the repository root
 ```
 
+The web app is plain HTML, CSS, and JavaScript in `web/`, with no build step; the server builds it
+into its binary. Its end-to-end checks drive it in Chromium against a real server (Node 22 and
+Playwright):
+
+```bash
+(cd server && cargo build --release)
+node web/tests/run.mjs        # screenshots of every screen in web/tests/screenshots
+```
+
 The Windows app (C#, WinUI 3), from a Developer PowerShell at the repository root with Rust, the
 .NET 8 SDK, and Visual Studio 2022 Build Tools (Desktop development with C++, Windows SDK):
 
@@ -194,7 +224,8 @@ cd android
 
 ```text
 Windows app (windows/, C#, WinUI 3) ─┐
-Android app (android/, Kotlin)  ─────┴ HTTP ──▶ OpenBoard server (server/, Rust, axum)
+Android app (android/, Kotlin)  ─────┼ HTTP ──▶ OpenBoard server (server/, Rust, axum)
+Web app (web/, served by the server) ┘
                                                    │
                                      Rust core (core/): models, rules, SQLite,
                                      export and import, the agent tools and MCP
@@ -202,7 +233,8 @@ Android app (android/, Kotlin)  ─────┴ HTTP ──▶ OpenBoard serv
 
 - `core/` holds every rule; the server serves it over HTTP and MCP.
 - `server/` is the server, its Dockerfile, and its docs; `templates/` the Unraid template.
-- `windows/` is the Windows app and its tests; `android/` the Android app and its tests.
+- `windows/` is the Windows app and its tests; `android/` the Android app and its tests; `web/` the
+  web app and its tests.
 - The design and what's still planned: [core/SERVER.md](core/SERVER.md). The map of the code and its
   rules, for people and agents changing it: the second half of [AGENTS.md](AGENTS.md).
 

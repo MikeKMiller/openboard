@@ -3,5 +3,6 @@
 !AGENTS.md
 !core/
 !server/
+!web/
 core/target/
 server/target/

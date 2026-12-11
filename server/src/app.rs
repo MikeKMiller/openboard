@@ -3,6 +3,7 @@
 //! - **App API** (`api_router`), for the OpenBoard apps, reachable only inside Pangolin. Every store
 //!   method by name (`POST /api/v1/call/{method}`, the same JSON as the Windows app's C bridge),
 //!   batches of them, the agent tools, and a stream of "something changed" events.
+//!   It also serves the web app (`web/`, see [`crate::web`]), which uses the same API from the browser.
 //! - **MCP** (`mcp_router`), for agents, the one service published outside Pangolin. It serves
 //!   `/mcp` and nothing else, and only to agent tokens.
 //!
@@ -161,12 +162,13 @@ pub fn api_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/batch", post(batch))
         .route("/api/v1/tool/{name}", post(tool))
         .route("/api/v1/events", get(events))
+        .merge(crate::web::router())
         .layer(DefaultBodyLimit::max(API_BODY_LIMIT))
         .with_state(state)
 }
 
 async fn info(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    match state.authorize(&headers, &[Scope::App, Scope::Agent, Scope::AgentRead]).await {
+    match state.authorize(&headers, &[Scope::App, Scope::Agent, Scope::AgentRead, Scope::View]).await {
         Ok(token) => Json(json!({
             "server": env!("CARGO_PKG_VERSION"),
             "api": API_VERSION,
@@ -178,6 +180,21 @@ async fn info(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respons
     }
 }
 
+/// Whether `token` may run the store method: app tokens all of them, view tokens (kiosk screens)
+/// the ones that only read, except whole exports.
+fn may_call(token: &Token, method: &str) -> bool {
+    match token.scope {
+        Scope::App => true,
+        Scope::View => api::READ_ONLY_METHODS.contains(&method) && !method.starts_with("export"),
+        Scope::Agent | Scope::AgentRead => false,
+    }
+}
+
+fn refuse_method(token: &Token, method: &str) -> Response {
+    let message = format!("The token '{}' ({}) can only read; it can't use {method}.", token.name, token.scope.name());
+    refusal(StatusCode::FORBIDDEN, &message)
+}
+
 /// One store method. The answer is exactly what the Windows app's C bridge returns, so its
 /// `ProjectStore` reads it the same way: `{"ok": …}` or `{"error": {"kind", "message"}}`.
 async fn call(
@@ -186,10 +203,13 @@ async fn call(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let token = match state.authorize(&headers, &[Scope::App]).await {
+    let token = match state.authorize(&headers, &[Scope::App, Scope::View]).await {
         Ok(token) => token,
         Err(refused) => return refused,
     };
+    if !may_call(&token, &method) {
+        return refuse_method(&token, &method);
+    }
     let args = match json_body(&body) {
         Ok(args) => args,
         Err(bad) => return bad,
@@ -200,7 +220,7 @@ async fn call(
 /// Several store methods in one round trip, run in order: `{"calls": [{"method", "args"}, …]}`
 /// answers `{"results": [<answer>, …]}`. Loading a page takes one of these instead of five calls.
 async fn batch(State(state): State<Arc<AppState>>, headers: HeaderMap, body: Bytes) -> Response {
-    let token = match state.authorize(&headers, &[Scope::App]).await {
+    let token = match state.authorize(&headers, &[Scope::App, Scope::View]).await {
         Ok(token) => token,
         Err(refused) => return refused,
     };
@@ -212,6 +232,10 @@ async fn batch(State(state): State<Arc<AppState>>, headers: HeaderMap, body: Byt
         let message = format!("A batch holds at most {MAX_BATCH} calls.");
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": { "kind": "bad_call", "message": message } })))
             .into_response();
+    }
+    let mut methods = calls.iter().map(|call| call.get("method").and_then(Value::as_str).unwrap_or_default());
+    if let Some(refused) = methods.find(|method| !may_call(&token, method)) {
+        return refuse_method(&token, refused);
     }
     let results = run(&state, &token, move |store| {
         calls
@@ -243,6 +267,7 @@ async fn tool(
         Scope::App => true,
         Scope::Agent => name != "delete_task",
         Scope::AgentRead => agent::READ_ONLY_TOOLS.contains(&name.as_str()),
+        Scope::View => false,
     };
     if !allowed {
         let message = format!("The token '{}' ({}) can't use {name}.", token.name, token.scope.name());
@@ -264,7 +289,7 @@ async fn tool(
 /// Server-sent events: `event: changed` with `{"revision": n}` once on connecting and after every
 /// change. The apps reload when it arrives, as they do today when `data_version` moves.
 async fn events(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    if let Err(refused) = state.authorize(&headers, &[Scope::App]).await {
+    if let Err(refused) = state.authorize(&headers, &[Scope::App, Scope::View]).await {
         return refused;
     }
     let event = |revision: u64| Event::default().event("changed").data(json!({ "revision": revision }).to_string());
@@ -434,6 +459,52 @@ mod tests {
         let (status, _) =
             send(api_router(setup.state.clone()), "POST", "/api/v1/batch", Some(&setup.app), too_many).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn view_tokens_only_read() {
+        let setup = setup();
+        let view = setup.state.tokens.create("Wall", Scope::View).unwrap().1;
+        let api = || api_router(setup.state.clone());
+        send(api(), "POST", "/api/v1/call/create_project", Some(&setup.app), json!({ "name": "Website" })).await;
+
+        let (status, info) = send(api(), "GET", "/api/v1/info", Some(&view), Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(info["token"]["scope"], "view");
+        let (_, projects) =
+            send(api(), "POST", "/api/v1/call/projects", Some(&view), json!({ "include_archived": false })).await;
+        assert_eq!(projects["ok"][0]["key"], "WEB");
+        let reads = json!({ "calls": [{ "method": "projects", "args": { "include_archived": false } }] });
+        assert_eq!(send(api(), "POST", "/api/v1/batch", Some(&view), reads).await.0, StatusCode::OK);
+
+        let revision = setup.state.revision();
+        let (status, _) =
+            send(api(), "POST", "/api/v1/call/create_project", Some(&view), json!({ "name": "Nope" })).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let mixed = json!({ "calls": [
+            { "method": "projects", "args": { "include_archived": false } },
+            { "method": "create_project", "args": { "name": "Nope" } },
+        ] });
+        assert_eq!(send(api(), "POST", "/api/v1/batch", Some(&view), mixed).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(setup.state.revision(), revision, "nothing ran");
+        let (status, _) = send(api(), "POST", "/api/v1/call/export_json", Some(&view), Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "no whole exports");
+        let (status, _) = send(api(), "POST", "/api/v1/tool/list_projects", Some(&view), Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+        let (status, _) = send(mcp_router(setup.state.clone()), "POST", "/mcp", Some(&view), ping).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn the_web_app_is_on_the_api_port() {
+        let setup = setup();
+        let response =
+            api_router(setup.state.clone()).oneshot(Request::get("/").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response =
+            mcp_router(setup.state.clone()).oneshot(Request::get("/").body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "the public MCP port serves only /mcp");
     }
 
     #[tokio::test]
