@@ -16,8 +16,11 @@ const board = () => app.board;
 export function homePage() {
   const state = board().state;
   if (state.projects.length === 0) {
-    return h("div", { class: "page-body" }, emptyState("folder", "No projects yet", "Make a project to start planning, or import an export file in Settings.",
-      h("button", { class: "button primary", id: "home-new-project", onclick: () => dialogs.projectDialog(null) }, icon("plus"), "New Project")));
+    // The menu button stays, so a phone can still reach Settings (import) and Archived.
+    return h("div", { class: "page-body" },
+      h("div", { class: "page-pad" }, head(h("h1", null, "OpenBoard"))),
+      emptyState("folder", "No projects yet", "Make a project to start planning, or import an export file in Settings.",
+        h("button", { class: "button primary", id: "home-new-project", onclick: () => dialogs.projectDialog(null) }, icon("plus"), "New Project")));
   }
   const tasks = Object.values(state.data).flatMap((data) => data.tasks);
   const open = tasks.filter((task) => task.status !== "done");

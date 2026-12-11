@@ -258,28 +258,37 @@ try {
   });
 
   await step("a retry after a failed step doesn't make a second item", async () => {
-    // The labels step is refused once, as if the label had just been deleted elsewhere.
+    // The assignee step is refused once, after the label went on; the retry clears both in the form.
     let refused = false;
-    await page.route("**/api/v1/call/set_task_labels", async (route) => {
+    await page.route("**/api/v1/call/set_task_assignee", async (route) => {
       if (refused) return route.continue();
       refused = true;
-      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { kind: "not_found", message: "That label is gone." } }) });
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { kind: "not_found", message: "That person is gone." } }) });
     });
+    const claude = (await ok("assignees", { include_archived: true })).find((person) => person.name === "Claude");
     await page.keyboard.press("c");
     await page.fill("#new-title", "Only once");
+    await page.fill("#new-notes", "First try");
+    await page.selectOption("#new-assignee", claude.id);
     await page.click("#new-labels");
     await page.click(".menu-item:has-text('Docs')");
     await page.keyboard.press("Escape");
     await page.click("button[type=submit]:has-text('Create')");
-    await page.waitForSelector(".toast:has-text('That label is gone')");
+    await page.waitForSelector(".toast:has-text('That person is gone')");
+    await page.fill("#new-notes", "");
+    await page.selectOption("#new-assignee", "");
+    await page.click("#new-labels");
+    await page.click(".menu-item:has-text('Docs')");
+    await page.keyboard.press("Escape");
     await page.click("button[type=submit]:has-text('Create')");
     // The panel of the item made before is still open, so wait for this one's.
     await page.waitForFunction(() => document.getElementById("panel-title")?.value === "Only once");
-    await page.unroute("**/api/v1/call/set_task_labels");
+    await page.unroute("**/api/v1/call/set_task_assignee");
     const project = await projectByKey("OB");
     const made = (await ok("tasks", { project_id: project.id })).filter((task) => task.title === "Only once");
     if (made.length !== 1) throw new Error(`Made ${made.length} items`);
-    if (made[0].label_ids.length !== 1) throw new Error(`The item has ${made[0].label_ids.length} labels`);
+    const [task] = made;
+    if (task.label_ids.length || task.notes || task.assignee_id) throw new Error(`The retry kept what the form cleared: ${JSON.stringify(task)}`);
   });
 
   await step("filters the board", async () => {

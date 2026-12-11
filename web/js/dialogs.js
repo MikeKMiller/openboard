@@ -87,10 +87,12 @@ export function newTask(options = {}) {
           createdProject = made.project_id;
         }
         const changed = { ...made, title: wanted.title, notes: wanted.notes, priority: wanted.priority, kind: wanted.kind, due_date: wanted.due || null, module_id: wanted.module || null };
-        const plain = made.title === wanted.title && !wanted.notes && wanted.priority === "none" && wanted.kind === "task" && !wanted.due && !wanted.module;
-        const task = plain ? made : await api.call("update_task", { task: changed });
-        if (wanted.labels.length) await api.call("set_task_labels", { task_id: task.id, label_ids: wanted.labels });
-        if (wanted.assignee) await api.call("set_task_assignee", { task_id: task.id, assignee_id: wanted.assignee });
+        // Each step runs when the item differs from the form, so a retry also clears what the form cleared.
+        const same = ["title", "notes", "priority", "kind", "due_date", "module_id"].every((key) => (made[key] ?? null) === (changed[key] ?? null));
+        const task = same ? made : await api.call("update_task", { task: changed });
+        const labels = [...wanted.labels].sort();
+        if (labels.join() !== [...task.label_ids].sort().join()) await api.call("set_task_labels", { task_id: task.id, label_ids: wanted.labels });
+        if ((task.assignee_id ?? "") !== wanted.assignee) await api.call("set_task_assignee", { task_id: task.id, assignee_id: wanted.assignee || null });
         return task;
       }, (task) => {
         const where = b.project(projectId);
