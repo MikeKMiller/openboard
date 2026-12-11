@@ -3,8 +3,9 @@
 `openboard-server` keeps one OpenBoard store and serves it to the apps on your devices and to agents.
 The design, and what is still to come, is in [`core/SERVER.md`](../core/SERVER.md).
 
-- **App API** (port 8410): every store method the apps use, for devices with an `app` token. Keep it
-  private: on Unraid, only reachable through Pangolin.
+- **App API** (port 8410): every store method the apps use, for devices with an `app` token, and the
+  web app at `/`. Keep it private: on Unraid, only reachable through Pangolin. A `view` token can
+  only read through it, for a kiosk screen.
 - **MCP** (port 8411): `/mcp` for agents with an `agent` or `agent-read` token. It is the one part
   meant to be published, and it serves nothing else.
 
@@ -36,6 +37,7 @@ GitHub's registry (`ghcr.io/mikekmiller/openboard-server`), so there is nothing 
 
    ```
    openboard-server token create "Laptop"
+   openboard-server token create "Hall screen" --scope view
    openboard-server token create "Claude" --scope agent --as Claude
    openboard-server token list
    openboard-server token revoke "Laptop"
@@ -90,6 +92,13 @@ The Windows app keeps no data of its own; the server is its only store.
 
 Settings › Data changes the address or token; **Reconnect** restarts the app with them. If the server
 can't be reached at start, the app offers **Try Again** or **Change Server**.
+
+## Use it in a browser
+
+The server serves the web app on the app API's port. Open that address in a browser inside Pangolin
+(for example `http://openboard.internal:8410`) and enter a token made for that browser
+(`openboard-server token create "Browser"`). For a wall screen, open `…:8410/#kiosk=WEB` with a
+`--scope view` token, which can read the projects and nothing else.
 
 ## Connect an agent
 

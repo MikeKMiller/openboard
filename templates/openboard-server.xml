@@ -25,7 +25,7 @@ On the first start the server makes a token for your first PC and prints it in t
   <PostArgs/>
   <Requires>A Pangolin site (Newt) on your network to reach it from your devices.</Requires>
   <Config Name="Data" Target="/data" Default="/mnt/user/appdata/openboard" Mode="rw" Description="Projects (OpenBoard.sqlite), tokens (tokens.json), and daily backups (backups/)." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/openboard</Config>
-  <Config Name="App API" Target="8410" Default="8410" Mode="tcp" Description="For the OpenBoard apps. Point a private Pangolin resource at this port; don't expose it to the internet." Type="Port" Display="always" Required="true" Mask="false">8410</Config>
+  <Config Name="App API" Target="8410" Default="8410" Mode="tcp" Description="For the OpenBoard apps, and the web app in a browser. Point a private Pangolin resource at this port; don't expose it to the internet." Type="Port" Display="always" Required="true" Mask="false">8410</Config>
   <Config Name="MCP for agents" Target="8411" Default="8411" Mode="tcp" Description="MCP endpoint (/mcp) for agents with an agent token. The only part meant to be published, if agents outside your network need it." Type="Port" Display="always" Required="false" Mask="false">8411</Config>
   <Config Name="MCP calls a minute" Target="OPENBOARD_MCP_RATE" Default="120" Mode="" Description="Most MCP calls each agent token may make in a minute." Type="Variable" Display="advanced" Required="false" Mask="false">120</Config>
   <Config Name="Backups kept" Target="OPENBOARD_BACKUPS" Default="30" Mode="" Description="Daily backups to keep in the data folder's backups/ folder. 0 turns them off." Type="Variable" Display="advanced" Required="false" Mask="false">30</Config>

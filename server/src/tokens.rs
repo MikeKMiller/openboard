@@ -21,6 +21,8 @@ pub enum Scope {
     Agent,
     /// The agent tools that only read.
     AgentRead,
+    /// Reading the projects through the private API, and its change events: for a kiosk screen.
+    View,
 }
 
 impl Scope {
@@ -29,7 +31,8 @@ impl Scope {
             "app" => Ok(Self::App),
             "agent" => Ok(Self::Agent),
             "agent-read" => Ok(Self::AgentRead),
-            other => Err(format!("Unknown scope '{other}'. Use app, agent, or agent-read.")),
+            "view" => Ok(Self::View),
+            other => Err(format!("Unknown scope '{other}'. Use app, agent, agent-read, or view.")),
         }
     }
 
@@ -38,6 +41,7 @@ impl Scope {
             Self::App => "app",
             Self::Agent => "agent",
             Self::AgentRead => "agent-read",
+            Self::View => "view",
         }
     }
 }
@@ -227,7 +231,7 @@ pub(crate) mod tests {
 
     #[test]
     fn scopes_parse_by_name() {
-        for scope in [Scope::App, Scope::Agent, Scope::AgentRead] {
+        for scope in [Scope::App, Scope::Agent, Scope::AgentRead, Scope::View] {
             assert_eq!(Scope::parse(scope.name()), Ok(scope));
         }
         assert!(Scope::parse("admin").is_err());

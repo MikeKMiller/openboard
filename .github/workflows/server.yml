@@ -34,8 +34,34 @@ jobs:
       - name: Unraid template
         run: python3 -c "import sys, xml.dom.minidom as m; [m.parse(f) for f in sys.argv[1:]]" templates/openboard-server.xml ca_profile.xml
 
+  # The web app (web/), in Chromium against a real server: every screen, edits checked on the server.
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - name: Build the server
+        run: cargo build --locked
+        working-directory: server
+      # The runner's own Node.
+      - name: Playwright
+        run: |
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps chromium
+        working-directory: web/tests
+      - name: Check the web app
+        run: node web/tests/run.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: web-screenshots
+          path: web/tests/screenshots
+          if-no-files-found: ignore
+
   image:
-    needs: test
+    needs: [test, web]
     runs-on: ubuntu-latest
     permissions:
       contents: read
