@@ -100,7 +100,11 @@ const errors = [];
 const watch = (page, name) => {
   page.on("pageerror", (error) => errors.push(`${name}: ${error.message}`));
   // The wrong token tried on purpose shows as a 401 in the console.
-  page.on("console", (message) => { if (message.type() === "error" && !message.text().includes("401")) errors.push(`${name}: ${message.text()}`); });
+  page.on("console", (message) => {
+    const text = message.text();
+    // A 401 from the wrong token tried on purpose, and the request the outage step blocks.
+    if (message.type() === "error" && !text.includes("401") && !text.includes("ERR_FAILED")) errors.push(`${name}: ${text}`);
+  });
 };
 
 try {
@@ -416,6 +420,20 @@ try {
     await kiosk.waitForSelector(".task-card:has-text('Shown on the wall')", { timeout: 3000 });
     const refused = await call("delete_task", { id: (await taskOf("OB", 1)).id }, viewToken);
     if (!refused.error) throw new Error("A view token could delete");
+  });
+
+  await step("a view token opened while the server was out of reach still ends up in the kiosk", async () => {
+    const screen = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page2 = await screen.newPage();
+    watch(page2, "late kiosk");
+    let first = true;
+    await page2.route("**/api/v1/info", (route) => {
+      if (first) { first = false; return route.abort(); }
+      return route.continue();
+    });
+    await page2.goto(`${base}/#token=${viewToken}`);
+    await page2.waitForSelector("text=Pick the project this screen shows", { timeout: 10000 });
+    await screen.close();
   });
 
   await step("screenshots in light and dark", async () => {

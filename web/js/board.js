@@ -23,6 +23,8 @@ export class Board {
       connection: "connecting",
       error: null,
       loads: 0,
+      /** The token's scope (`app`, `view`), as the last load found it. */
+      scope: null,
     };
     this.listeners = new Set();
     this.tail = Promise.resolve();
@@ -90,6 +92,7 @@ export class Board {
             assignees: loaded.assignees,
             loaded: true,
             loads: this.state.loads + 1,
+            scope: loaded.scope,
             connection: this.state.connection === "refused" ? "connected" : this.state.connection,
           });
         }
@@ -121,7 +124,7 @@ export class Board {
       const [lanes, tasks, labels, modules, pins] = results.slice(index * 5, index * 5 + 5);
       data[project.id] = { lanes, tasks, labels, modules, pins };
     });
-    return { projects, data, assignees, revision: info.revision };
+    return { projects, data, assignees, revision: info.revision, scope: info.token?.scope ?? null };
   }
 
   /**

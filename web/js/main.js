@@ -495,7 +495,15 @@ async function start() {
     startKiosk(app, route.page === "kiosk" ? route : { keys: [], params: new URLSearchParams() }, root);
     return;
   }
-  app.board.subscribe(() => render());
+  app.board.subscribe((state) => {
+    // Started while the server was out of reach, the page couldn't tell a view token from an app
+    // token; once a load says it is a view token, start again as the kiosk.
+    if (state.scope === "view") {
+      location.reload();
+      return;
+    }
+    render();
+  });
   app.board.start();
   render();
 }
