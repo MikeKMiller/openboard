@@ -74,7 +74,7 @@ export function newTask(options = {}) {
     onConfirm: () => {
       const projectId = project.id;
       const wanted = { ...draft, title: draft.title.trim() };
-      b.change(async (api) => {
+      return b.change(async (api) => {
         const made = await api.call("create_task", { lane_id: wanted.laneId, title: wanted.title, at_top: false });
         const changed = { ...made, notes: wanted.notes, priority: wanted.priority, kind: wanted.kind, due_date: wanted.due || null, module_id: wanted.module || null };
         const plain = !wanted.notes && wanted.priority === "none" && wanted.kind === "task" && !wanted.due && !wanted.module;
@@ -129,13 +129,13 @@ export function projectDialog(project) {
     onConfirm: () => {
       if (project) {
         const icon = draft.icon || (project.icon.codePointAt(0) > 0x7f ? "" : project.icon);
-        b.change((api) => api.call("update_project", { project: { ...b.project(project.id) ?? project, name: draft.name.trim(), key: draft.key.trim() || project.key, icon, color: draft.color, notes: draft.notes } }), (saved) => {
+        return b.change((api) => api.call("update_project", { project: { ...b.project(project.id) ?? project, name: draft.name.trim(), key: draft.key.trim() || project.key, icon, color: draft.color, notes: draft.notes } }), (saved) => {
           if (saved && app.route.page === "project" && app.route.key === project.key && saved.key !== project.key) {
             app.go(location.hash.replace(`/p/${encodeURIComponent(project.key)}`, `/p/${encodeURIComponent(saved.key)}`));
           }
         });
       } else {
-        b.change(async (api) => {
+        return b.change(async (api) => {
           const made = await api.call("create_project_from", {
             draft: { name: draft.name.trim(), key: draft.key.trim(), icon: draft.icon, color: draft.color, theme_colors: [], theme_mode: "auto", theme_intensity: 50, theme_grain: 0 },
           });
@@ -283,10 +283,9 @@ export function importDialog() {
     onConfirm: async () => {
       const text = await file.text();
       if (mode === "replace" && !window.confirm("Replace every project on the server with this file? The server's daily backup can bring them back.")) return false;
-      board().change((api) => api.call("import_json", { json: text, mode }), (summary) => {
+      return board().change((api) => api.call("import_json", { json: text, mode }), (summary) => {
         if (summary) toast(`Imported ${summary.projects} ${summary.projects === 1 ? "project" : "projects"} and ${summary.tasks} work items.`);
       });
-      return true;
     },
   });
 }
@@ -390,7 +389,7 @@ export function palette() {
       const runnable = entries().filter((item) => !item.group);
       if (event.key === "ArrowDown") { event.preventDefault(); active = (active + 1) % Math.max(1, runnable.length); draw(); }
       else if (event.key === "ArrowUp") { event.preventDefault(); active = (active - 1 + runnable.length) % Math.max(1, runnable.length); draw(); }
-      else if (event.key === "Enter") {
+      else if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();
         const item = runnable[active];
         if (item) { close(); item.run(); }

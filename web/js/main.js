@@ -222,6 +222,7 @@ function render() {
     { class: ["shell", panelElement && "with-panel", app.sidebarOpen && "sidebar-open"] },
     sidebar(state),
     h("main", { class: "main" }, connectionBar(state), page(state, project, selected)),
+    app.sidebarOpen ? h("div", { class: "scrim", "aria-hidden": "true", onclick: closeSidebar }) : null,
     keepPanel ? null : panelElement,
   );
   applyProjectTheme(project);
@@ -283,12 +284,20 @@ function connectionBar(state) {
   );
 }
 
+/** On a narrow screen the sidebar covers the page; picking anything there, even the page already
+ *  showing, or tapping beside it, puts it away. */
+function closeSidebar() {
+  if (!app.sidebarOpen) return;
+  app.sidebarOpen = false;
+  render();
+}
+
 function sidebar(state) {
   const route = app.route;
   const row = (label, iconNode, hash, selected, extra = {}) =>
     h(
       "a",
-      { class: ["nav-row", selected && "selected", extra.sub && "sub"], href: hash, id: extra.id, onclick: () => { app.sidebarOpen = false; } },
+      { class: ["nav-row", selected && "selected", extra.sub && "sub"], href: hash, id: extra.id, onclick: closeSidebar },
       iconNode,
       h("span", { class: "ellipsis" }, label),
       extra.after ?? null,

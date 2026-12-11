@@ -142,6 +142,10 @@ try {
     await page.press("#panel-title", "Enter");
     await eventually("the title saved", async () => (await taskOf("OB", 1)).title === "Command palette everywhere");
 
+    // Enter that confirms an input method's text doesn't save and leave the title.
+    await page.focus("#panel-title");
+    await page.evaluate(() => document.getElementById("panel-title").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true })));
+    if (!(await page.evaluate(() => document.activeElement?.id === "panel-title"))) throw new Error("A composing Enter left the title");
     await page.selectOption("#panel-priority", "urgent");
     await page.selectOption("#panel-type", "bug");
     const claude = (await ok("assignees", { include_archived: true })).find((person) => person.name === "Claude");
@@ -243,6 +247,12 @@ try {
   await step("makes a project and sets it up", async () => {
     await page.click("#new-project");
     await page.fill("#project-name", "Garden");
+    // A refused key keeps the form open with what was typed, to fix and try again.
+    await page.fill("#project-key", "OB");
+    await page.click("button[type=submit]:has-text('Create')");
+    await page.waitForSelector(".toast:has-text('OB')");
+    if ((await page.inputValue("#project-name")) !== "Garden") throw new Error("The form closed on a refusal");
+    await page.fill("#project-key", "");
     await page.click("button[type=submit]:has-text('Create')");
     await page.waitForSelector("#project-title:has-text('Garden')");
     await page.waitForSelector("#board .lane");
@@ -299,6 +309,22 @@ try {
     await page.keyboard.press("Enter");
     await page.waitForSelector("#panel-title");
     if (!(await page.inputValue("#panel-title")).includes("Anki")) throw new Error("Search didn't open the item");
+  });
+
+  await step("on a phone, the sidebar puts itself away", async () => {
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const small = await phone.newPage();
+    watch(small, "phone");
+    await small.goto(`${base}/#token=${appToken}`);
+    await small.waitForSelector("#home-greeting");
+    await small.click("button[aria-label='Projects']");
+    await small.waitForSelector(".sidebar", { state: "visible" });
+    await small.click("#nav-home");
+    await small.waitForSelector(".sidebar", { state: "hidden" });
+    await small.click("button[aria-label='Projects']");
+    await small.click(".scrim", { position: { x: 370, y: 400 } });
+    await small.waitForSelector(".sidebar", { state: "hidden" });
+    await phone.close();
   });
 
   const wall = await browser.newContext({ viewport: { width: 1920, height: 1080 } });

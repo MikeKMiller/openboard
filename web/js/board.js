@@ -144,7 +144,11 @@ export class Board {
     });
   }
 
-  /** A change that waits for the server (creating, renaming, setting up), then refreshes. */
+  /**
+   * A change that waits for the server (creating, renaming, setting up), then refreshes. Resolves
+   * true once the server took it (after `done(result)`), false if it refused or couldn't be reached,
+   * so a form can stay open with its draft.
+   */
   change(work, done) {
     return this.enqueue(async () => {
       let result;
@@ -153,11 +157,11 @@ export class Board {
       } catch (error) {
         this.set({ error: error.message });
         this.refresh();
-        return undefined;
+        return false;
       }
       this.refresh();
       if (done) done(result);
-      return result;
+      return true;
     });
   }
 

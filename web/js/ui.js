@@ -347,10 +347,20 @@ export function showDialog(build, options = {}) {
 export function formDialog({ title, body, confirm = "Save", danger = false, wide = false, onConfirm, valid = () => true }) {
   let confirmButton;
   return showDialog((close) => {
+    // The form closes once its change went through; a refusal keeps it open, with the draft, to fix.
+    let busy = false;
     const submit = async (event) => {
       event?.preventDefault();
-      if (!valid()) return;
-      const result = await onConfirm();
+      if (!valid() || busy) return;
+      busy = true;
+      confirmButton.disabled = true;
+      let result;
+      try {
+        result = await onConfirm();
+      } finally {
+        busy = false;
+        confirmButton.disabled = !valid();
+      }
       if (result !== false) close();
     };
     confirmButton = h("button", { class: ["button", "primary", danger && "danger"], type: "submit" }, confirm);

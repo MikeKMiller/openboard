@@ -378,3 +378,5 @@ button.chip:hover { border-color: var(--border-strong); color: var(--text); }
 @media (max-width: 720px) { .narrow-only { display: inline-flex; } }
 .settings-section code, .connect code { white-space: nowrap; }
 @media (max-width: 720px) { .button-label { display: none; } .page-head .title h1 { font-size: 19px; } }
+.scrim { display: none; }
+@media (max-width: 720px) { .shell.sidebar-open .scrim { display: block; position: fixed; inset: 0; z-index: 34; background: rgba(0, 0, 0, 0.3); } }

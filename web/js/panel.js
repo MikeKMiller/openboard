@@ -130,6 +130,8 @@ export class Panel {
         this.timers.title = setTimeout(() => this.saveTitle(), PAUSE);
       },
       onkeydown: (event) => {
+        // Enter and Escape belong to an input method while it is composing (Japanese, Chinese, Korean).
+        if (event.isComposing || event.keyCode === 229) return;
         if (event.key === "Enter") { event.preventDefault(); this.saveTitle(); event.target.blur(); }
         if (event.key === "Escape") { event.stopPropagation(); this.title = null; event.target.value = task.title; event.target.blur(); }
       },
@@ -206,6 +208,7 @@ export class Panel {
           this.timers.notes = setTimeout(() => this.saveNotes(), PAUSE);
         },
         onkeydown: (event) => {
+          if (event.isComposing || event.keyCode === 229) return;
           if (event.key === "Escape") { event.stopPropagation(); event.target.blur(); }
           if ((event.metaKey || event.ctrlKey) && (event.key === "b" || event.key === "i")) {
             event.preventDefault();
