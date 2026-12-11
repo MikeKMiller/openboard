@@ -381,6 +381,11 @@ try {
     const projects = await page.locator("#next-up .next-up-project").count();
     if (projects < 3) throw new Error(`Next Up shows ${projects} projects`);
     await page.click("#next-up-customize");
+    // An explicit choice of no project can't be saved (an empty list means every project).
+    await page.uncheck("#next-up-all-projects");
+    for (const box of await page.locator("input[data-project]").all()) await box.uncheck();
+    if (!(await page.isDisabled("button[type=submit]:has-text('Save')"))) throw new Error("Saved a choice of no projects");
+    await page.check("#next-up-all-projects");
     await page.uncheck("#next-up-kind-todo");
     await page.fill("#next-up-per-lane", "1");
     await page.click("button[type=submit]:has-text('Save')");

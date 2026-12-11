@@ -55,7 +55,8 @@ function summary(b) {
   const settings = b.state.nextUpSettings;
   if (!settings) return "";
   const kinds = settings.statuses.map((status) => STATUS[status]?.title).filter(Boolean).join(" and ");
-  const projects = settings.project_ids.length ? `${settings.project_ids.filter((id) => b.project(id)).length} chosen projects` : "every project";
+  const chosen = settings.project_ids.filter((id) => b.project(id)).length;
+  const projects = chosen ? `${chosen} chosen ${chosen === 1 ? "project" : "projects"}` : "every project";
   const people = settings.assignee_ids.length
     ? ` · for ${settings.assignee_ids.map((id) => (id ? b.assignee(id)?.name : "no one")).filter(Boolean).join(", ")}`
     : "";
@@ -117,6 +118,11 @@ export function nextUpDialog() {
   const b = board();
   const saved = b.state.nextUpSettings ?? { project_ids: [], statuses: ["doing", "todo"], hidden_lane_ids: [], per_lane: 3, assignee_ids: [] };
   const draft = structuredClone(saved);
+  // Choices naming what's gone are dropped. Projects: an empty list means every project, so the form
+  // keeps that apart (`every`) and won't save an explicit choice of none.
+  draft.project_ids = draft.project_ids.filter((id) => b.project(id));
+  let every = draft.project_ids.length === 0;
+  draft.assignee_ids = draft.assignee_ids.filter((id) => id === "" || b.assignee(id));
   const toggle = (list, value, on) => (on ? [...new Set([...list, value])] : list.filter((item) => item !== value));
   const check = (label, checked, onchange, extra = {}) =>
     h("label", { class: "check" }, h("input", { type: "checkbox", checked, id: extra.id, onchange: (event) => onchange(event.target.checked) }), extra.icon ?? null, label);
@@ -134,14 +140,15 @@ export function nextUpDialog() {
   };
 
   const projectsBox = h("div", { class: "row wrap", style: { gap: "4px 14px" } },
-    check("Every project", draft.project_ids.length === 0, (on) => {
+    check("Every project", every, (on) => {
+      every = on;
       draft.project_ids = on ? [] : b.state.projects.map((project) => project.id);
       projectsBox.querySelectorAll("input[data-project]").forEach((box) => { box.checked = true; box.disabled = on; });
       drawLanes();
     }, { id: "next-up-all-projects" }),
     b.state.projects.map((project) => {
       const box = h("input", {
-        type: "checkbox", dataset: { project: project.id }, checked: draft.project_ids.length === 0 || draft.project_ids.includes(project.id), disabled: draft.project_ids.length === 0,
+        type: "checkbox", dataset: { project: project.id }, checked: every || draft.project_ids.includes(project.id), disabled: every,
         onchange: (event) => { draft.project_ids = toggle(draft.project_ids, project.id, event.target.checked); drawLanes(); },
       });
       return h("label", { class: "check" }, box, projectIcon(project), project.name);
@@ -150,18 +157,21 @@ export function nextUpDialog() {
   const kinds = h("div", { class: "row wrap", style: { gap: "4px 14px" } },
     ["doing", "todo", "backlog", "done"].map((status) => check(STATUS[status].title, draft.statuses.includes(status), (on) => { draft.statuses = toggle(draft.statuses, status, on); drawLanes(); }, { icon: statusIcon(status), id: `next-up-kind-${status}` })));
 
+  // People who can take work, plus any archived one the filter still names, so it can be cleared.
+  const choosable = [...b.liveAssignees, ...b.state.assignees.filter((person) => person.archived && draft.assignee_ids.includes(person.id))];
   const people = h("div", { class: "row wrap", style: { gap: "4px 14px" } },
     check("No one", draft.assignee_ids.includes(""), (on) => { draft.assignee_ids = toggle(draft.assignee_ids, "", on); }),
-    b.liveAssignees.map((person) => check(person.name, draft.assignee_ids.includes(person.id), (on) => { draft.assignee_ids = toggle(draft.assignee_ids, person.id, on); }, { icon: avatar(person, 18) })));
+    choosable.map((person) => check(person.archived ? `${person.name} (archived)` : person.name, draft.assignee_ids.includes(person.id),
+      (on) => { draft.assignee_ids = toggle(draft.assignee_ids, person.id, on); }, { icon: avatar(person, 18) })));
 
   drawLanes();
   formDialog({
     title: "Customize Next Up",
     wide: true,
-    valid: () => draft.statuses.length > 0 && draft.per_lane >= 1 && draft.per_lane <= 50,
+    valid: () => draft.statuses.length > 0 && draft.per_lane >= 1 && draft.per_lane <= 50 && (every || draft.project_ids.length > 0),
     body: [
       h("div", { class: "muted small" }, "Saved on the server, so every device shows the same Next Up."),
-      field("Projects", projectsBox),
+      field("Projects (with Every project off, pick at least one)", projectsBox),
       field("Lanes", kinds),
       field("Leave out", lanesBox),
       field("Work items per lane", h("input", { class: "input", type: "number", min: 1, max: 50, id: "next-up-per-lane", value: String(draft.per_lane), style: { width: "100px" }, oninput: (event) => { draft.per_lane = Number(event.target.value); } })),

@@ -22,7 +22,8 @@ export function startKiosk(app, route, root) {
 
   // What takes turns on the screen: projects by key, and "next" for Next Up.
   const projectsShown = () =>
-    route.keys.map((key) => (key.toLowerCase() === "next" ? NEXT_UP : board.projectByKey(key))).filter(Boolean);
+    // Lowercase only: project keys are upper case, so a project keyed NEXT stays reachable as NEXT.
+    route.keys.map((key) => (key === "next" ? NEXT_UP : board.projectByKey(key))).filter(Boolean);
 
   const render = () => {
     const state = board.state;

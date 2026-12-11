@@ -36,7 +36,7 @@ Status: in progress.
   a kiosk view (`#kiosk=WEB`) for wall screens. `view` tokens read through the app API and nothing
   else.
 - **Next Up:** settings kept in the store (`next_up_settings`, `set_next_up_settings`), the page
-  worked out in the core (`next_up`), the agent tool `next_up` and `openboard next`, and the web
+  worked out in the core (`next_up`), carried in whole exports (format version 11), the agent tool `next_up` and `openboard next`, and the web
   app's Next Up page and kiosk view. The Windows and Android apps don't show it yet.
 - **Not built yet:**
   - the rest of phase 3:

@@ -312,6 +312,11 @@ pub(crate) fn setting(conn: &Connection, name: &str) -> Result<Option<String>, C
     Ok(conn.query_row("SELECT value FROM setting WHERE name = ?1", [name], |row| row.get(0)).optional()?)
 }
 
+pub(crate) fn delete_setting(conn: &Connection, name: &str) -> Result<(), CoreError> {
+    conn.execute("DELETE FROM setting WHERE name = ?1", [name])?;
+    Ok(())
+}
+
 pub(crate) fn set_setting(conn: &Connection, name: &str, value: &str) -> Result<(), CoreError> {
     conn.execute(
         "INSERT INTO setting (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = excluded.value",

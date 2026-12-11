@@ -687,8 +687,13 @@ impl ProjectStore {
     /// order; in each, In Progress lanes first, then To Do, Backlog, and Done, each kind in board order.
     /// Lanes with nothing to show are left out. Settings that name what no longer exists are ignored.
     pub fn next_up(&self) -> Result<Vec<NextUpLane>, CoreError> {
-        let settings = self.next_up_settings()?;
+        let mut settings = self.next_up_settings()?;
         let connection = self.connection();
+        let projects = db::projects(&connection, false)?;
+        // Choices naming what's gone are dropped; with none left, a filter shows everything again.
+        settings.project_ids.retain(|id| projects.iter().any(|project| &project.id == id));
+        let people = db::assignees(&connection, true)?;
+        settings.assignee_ids.retain(|id| id.is_empty() || people.iter().any(|person| &person.id == id));
         let rank = |status: TaskStatus| match status {
             TaskStatus::Doing => 0,
             TaskStatus::Todo => 1,
@@ -696,7 +701,7 @@ impl ProjectStore {
             TaskStatus::Done => 3,
         };
         let mut shown = Vec::new();
-        for project in db::projects(&connection, false)? {
+        for project in projects {
             if !settings.project_ids.is_empty() && !settings.project_ids.contains(&project.id) {
                 continue;
             }
@@ -1941,11 +1946,21 @@ mod tests {
         store
             .set_next_up_settings(NextUpSettings { assignee_ids: vec![String::new()], project_ids: vec![], ..settings })
             .unwrap();
-        store.delete_project(home.id).unwrap();
+        store.delete_project(home.id.clone()).unwrap();
         assert_eq!(
             names(&store.next_up().unwrap()),
             [("To Do".to_string(), vec!["Footer".into(), "Fonts".into(), "Forms".into()], 3)]
         );
+
+        // A filter naming only what's gone shows everything again rather than nothing.
+        store
+            .set_next_up_settings(NextUpSettings {
+                project_ids: vec![home.id.clone()],
+                assignee_ids: vec!["gone".into()],
+                ..NextUpSettings::default()
+            })
+            .unwrap();
+        assert_eq!(store.next_up().unwrap().len(), 2, "In Progress and To Do of Website");
 
         assert!(store.set_next_up_settings(NextUpSettings { per_lane: 0, ..NextUpSettings::default() }).is_err());
         assert!(store.set_next_up_settings(NextUpSettings { statuses: vec![], ..NextUpSettings::default() }).is_err());
