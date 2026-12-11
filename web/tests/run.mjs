@@ -254,11 +254,13 @@ try {
     await page.click("button[type=submit]:has-text('Create')");
     await page.waitForSelector(".toast:has-text('That label is gone')");
     await page.click("button[type=submit]:has-text('Create')");
-    await page.waitForSelector("#panel-title");
+    // The panel of the item made before is still open, so wait for this one's.
+    await page.waitForFunction(() => document.getElementById("panel-title")?.value === "Only once");
     await page.unroute("**/api/v1/call/set_task_labels");
     const project = await projectByKey("OB");
     const made = (await ok("tasks", { project_id: project.id })).filter((task) => task.title === "Only once");
-    if (made.length !== 1 || made[0].label_ids.length !== 1) throw new Error(`Made ${made.length} items`);
+    if (made.length !== 1) throw new Error(`Made ${made.length} items`);
+    if (made[0].label_ids.length !== 1) throw new Error(`The item has ${made[0].label_ids.length} labels`);
   });
 
   await step("filters the board", async () => {
