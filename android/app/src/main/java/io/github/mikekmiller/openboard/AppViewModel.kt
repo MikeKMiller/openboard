@@ -22,6 +22,7 @@ sealed interface Route {
     data class ArchivedItems(val projectId: String) : Route
     data object ArchivedProjects : Route
     data object People : Route
+    data object NextUp : Route
 }
 
 /** A board's filters, as the desktop's Filters menu has them; empty sets show everything. */

@@ -56,8 +56,8 @@ token, and every change records who made it.
 - **Home**: what's overdue, due this week, and in progress across every project.
 - **Next Up**: one page with the next work items of every project, from the lanes you choose (In
   Progress and To Do unless you pick others), for the people you choose. Its settings live on the
-  server, so every device shows the same page; agents read it too (`next_up`). In the web app for
-  now.
+  server, so every device shows the same page; agents read it too (`next_up`). In the Windows app
+  (View › Next Up, Ctrl+Shift+U), on the phone, and in the web app.
 - **Search** across every project (titles, ids, notes, labels, modules, assignees), plus a command bar.
 - **Archive** work items: off the board and out of search, history kept, back in a click.
 - **Your data**: import and export everything or one project as JSON; the server keeps 30 daily
@@ -125,6 +125,7 @@ The phone app manages your projects as the desktop does:
   module, assignee) and the project's archived items.
 - **Work items:** title, notes, status, assignee, priority, type, due date, labels, module, history,
   archive, and delete.
+- **Next Up** across projects (the list button at the top of Projects), with Customize.
 - **Search** across every project. Changes from your PCs and agents show within a second.
 
 - **Connect:** turn on the Pangolin client on the phone, make a token for it on the server

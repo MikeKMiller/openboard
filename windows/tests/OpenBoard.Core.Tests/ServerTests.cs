@@ -427,6 +427,38 @@ public class ServerTests
     }
 
     [Fact]
+    public void NextUpComesFromTheServerAndCustomizeSavesItForEveryDevice()
+    {
+        var (server, store, model, todo, _) = BoardOnServer();
+        using (server)
+        using (store)
+        {
+            model.Destination = Destination.NextUp;
+            Assert.True(model.WaitForStore());
+            Assert.False(model.Destination.IsHome);
+            var lane = Assert.Single(model.NextUpLanes());
+            Assert.Equal(todo.Id, lane.Lane.Id);
+            Assert.Equal(new[] { "Header", "Footer" }, lane.Tasks.Select(task => task.Title));
+
+            // An edit shows on Next Up before the server's next answer.
+            var header = lane.Tasks[0];
+            model.Save(header with { Title = "Header bar" });
+            Assert.Equal("Header bar", model.NextUpLanes().Single().Tasks[0].Title);
+            Assert.True(model.WaitForStore());
+
+            Assert.True(model.SaveNextUpSettings(new NextUpSettings { PerLane = 1 }));
+            Assert.True(model.WaitForStore());
+            Assert.Equal(1u, store.NextUpSettings().PerLane);
+            var shown = model.NextUpLanes().Single();
+            Assert.Single(shown.Tasks);
+            Assert.Equal(2u, shown.Total);
+
+            Assert.False(model.SaveNextUpSettings(new NextUpSettings { Statuses = new() }));
+            Assert.NotNull(model.ErrorMessage);
+        }
+    }
+
+    [Fact]
     public void AssigningShowsAtOnceAndSavingKeepsTheAssignee()
     {
         var (server, store, model, _, _) = BoardOnServer();

@@ -37,7 +37,8 @@ Status: in progress.
   else.
 - **Next Up:** settings kept in the store (`next_up_settings`, `set_next_up_settings`), the page
   worked out in the core (`next_up`), carried in whole exports (format version 11), the agent tool `next_up` and `openboard next`, and the web
-  app's Next Up page and kiosk view. The Windows and Android apps don't show it yet.
+  app's Next Up page and kiosk view, the Windows app's Next Up page (Ctrl+Shift+U), and the phone's
+  Next Up screen.
 - **Not built yet:**
   - the rest of phase 3:
     - editing turned off while the server is out of reach

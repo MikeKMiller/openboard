@@ -30,7 +30,8 @@ public sealed partial class AppModel
 
     /// <summary>What a refresh loaded, and the server's revision from just before it started: changes up
     /// to that revision are in it, later ones may not be.</summary>
-    private sealed record Snapshot(long Revision, List<Project> Projects, Dictionary<string, List<Pin>> Pins, Dictionary<string, ProjectData> Data, List<Assignee> Assignees);
+    private sealed record Snapshot(long Revision, List<Project> Projects, Dictionary<string, List<Pin>> Pins, Dictionary<string, ProjectData> Data, List<Assignee> Assignees,
+        List<NextUpLane> NextUp, NextUpSettings NextUpSettings);
 
     /// <summary>Waits until background store work is done. Tests call it after an action on a server;
     /// the app never does.</summary>
@@ -127,6 +128,8 @@ public sealed partial class AppModel
         var projects = store.Projects(false);
         var batch = store.Batch();
         var assignees = batch.Assignees(true);
+        var nextUp = batch.NextUp();
+        var nextUpSettings = batch.NextUpSettings();
         var loads = projects.Select(project => (
             project.Id,
             Pins: batch.Pins(project.Id),
@@ -147,7 +150,10 @@ public sealed partial class AppModel
             if (Value(load.Pins) is { Count: > 0 } list) pins[load.Id] = list;
             data[load.Id] = new ProjectData(Value(load.Lanes), Value(load.Labels), Value(load.Modules), Value(load.Tasks));
         }
-        return new Snapshot(revision, projects, pins, data, Value(assignees));
+        NextUpSettings settings;
+        try { settings = nextUpSettings.Value; }
+        catch (CoreException) { settings = new NextUpSettings(); }
+        return new Snapshot(revision, projects, pins, data, Value(assignees), Value(nextUp), settings);
     }
 
     /// <summary>Starts a refresh from the server, or asks the running one to go again when it ends.</summary>
@@ -184,6 +190,9 @@ public sealed partial class AppModel
         cache = snapshot.Data;
         AllAssignees = snapshot.Assignees;
         Changed(nameof(AllAssignees));
+        NextUp = snapshot.NextUp;
+        NextUpSettings = snapshot.NextUpSettings;
+        Changed(nameof(NextUp));
         historyCache.Clear();
         if (destination.ProjectId is { } id && Projects.All(project => project.Id != id))
         {
@@ -225,7 +234,7 @@ public sealed partial class AppModel
         foreach (var (projectId, data) in cache.ToList())
         {
             if (byProject.TryGetValue(projectId, out var tasks)) cache[projectId] = data with { Tasks = tasks };
-            else if (destination.ProjectId == projectId || destination.IsHome) cache[projectId] = data with { Tasks = new List<TaskItem>() };
+            else if (destination.ProjectId == projectId || destination.ProjectId is null) cache[projectId] = data with { Tasks = new List<TaskItem>() };
         }
     }
 

@@ -36,6 +36,7 @@ fun App(model: AppViewModel) {
             is Route.ArchivedItems -> ArchivedItemsScreen(model, session, route.projectId)
             Route.ArchivedProjects -> ArchivedProjectsScreen(model, session)
             Route.People -> PeopleScreen(model, session)
+            Route.NextUp -> NextUpScreen(model, session)
         }
     }
 }

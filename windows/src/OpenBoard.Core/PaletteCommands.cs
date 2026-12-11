@@ -43,6 +43,7 @@ public sealed record PaletteCommand(string Id, string Title, string Glyph, strin
             C("new-task", "New Work Item…", "", "Ctrl+N", "create add task issue", m => m.BeginNewTask()),
             C("new-project", "New Project…", "", "Ctrl+Shift+N", "create add space", m => m.BeginNewProject()),
             C("home", "Go to Home", "", "Ctrl+0", "", m => m.Destination = Destination.Home),
+            C("next-up", "Go to Next Up", "", "Ctrl+Shift+U", "next what's next dashboard across projects", m => m.Destination = Destination.NextUp),
             C("all-projects", "All Projects…", "", "Ctrl+P", "list switch go projects", m => m.ShowProjectList()),
             C("manage", "Manage Projects…", "", "Ctrl+Alt+P", "archive restore reorder", m => m.IsManagingProjects = true),
             C("sidebar", model.IsSidebarVisible ? "Hide Sidebar" : "Show Sidebar", "", "Ctrl+S", "toggle", m => m.ToggleSidebar()),

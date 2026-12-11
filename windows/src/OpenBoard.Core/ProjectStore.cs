@@ -107,6 +107,10 @@ public sealed class ProjectStore : IDisposable
     public TaskItem SetTaskAssignee(string taskId, string? assigneeId) => Call<TaskItem>("set_task_assignee", new { task_id = taskId, assignee_id = assigneeId });
 
 
+    public List<NextUpLane> NextUp() => Call<List<NextUpLane>>("next_up", new { });
+    public NextUpSettings NextUpSettings() => Call<NextUpSettings>("next_up_settings", new { });
+    public NextUpSettings SetNextUpSettings(NextUpSettings settings) => Call<NextUpSettings>("set_next_up_settings", new { settings });
+
     public List<Lane> Lanes(string projectId) => Call<List<Lane>>("lanes", new { project_id = projectId });
     public Lane CreateLane(string projectId, string name, TaskStatus status) => Call<Lane>("create_lane", new { project_id = projectId, name, status });
     public Lane RenameLane(string id, string name) => Call<Lane>("rename_lane", new { id, name });
@@ -246,6 +250,8 @@ public sealed class StoreBatch
     public Pending<List<TaskLabel>> Labels(string projectId) => Add<List<TaskLabel>>("labels", new { project_id = projectId });
     public Pending<List<Module>> Modules(string projectId) => Add<List<Module>>("modules", new { project_id = projectId });
     public Pending<List<TaskItem>> Tasks(string projectId) => Add<List<TaskItem>>("tasks", new { project_id = projectId });
+    public Pending<List<NextUpLane>> NextUp() => Add<List<NextUpLane>>("next_up", new { });
+    public Pending<NextUpSettings> NextUpSettings() => Add<NextUpSettings>("next_up_settings", new { });
 
     /// <summary>Sends the calls. Throws only when none could be answered (the server is out of reach);
     /// a call that failed on its own keeps its error for its <see cref="Pending{T}"/>.</summary>

@@ -93,6 +93,7 @@ public sealed class SidebarView
     {
         homeArea.Children.Clear();
         homeArea.Children.Add(NavItem("", "Home", Model.Destination.IsHome, () => Model.Destination = Destination.Home, "sidebar-home"));
+        homeArea.Children.Add(NavItem("", "Next Up", Model.Destination.IsNextUp, () => Model.Destination = Destination.NextUp, "sidebar-next-up"));
     }
 
     private FrameworkElement NavItem(string glyph, string title, bool selected, Action click, string id, UIElement? trailing = null,

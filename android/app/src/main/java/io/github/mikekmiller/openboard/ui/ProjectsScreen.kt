@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.FloatingActionButton
@@ -53,10 +54,12 @@ fun ProjectsScreen(model: AppViewModel, session: Session) {
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     val editing = editingId?.let { state.project(it) }
     Screen(session, title = { Text("OpenBoard") }, actions = {
+        IconButton(onClick = { model.go(Route.NextUp) }) { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, "Next Up") }
         IconButton(onClick = { model.go(Route.Search) }) { Icon(Icons.Filled.Search, "Search") }
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Next Up") }, onClick = { menu = false; model.go(Route.NextUp) })
                 DropdownMenuItem(text = { Text("People and Agents") }, onClick = { menu = false; model.go(Route.People) })
                 DropdownMenuItem(text = { Text("Archived Projects") }, onClick = { menu = false; model.go(Route.ArchivedProjects) })
                 DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; board.refresh() })
