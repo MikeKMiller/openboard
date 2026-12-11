@@ -446,6 +446,7 @@ function projectSettings(project) {
   const section = (title, action, ...content) => h("section", { class: "settings-section" },
     h("div", { class: "head" }, h("h2", null, title), action), content);
   const lanes = data.lanes;
+  const boardLanes = lanes.filter((lane) => lane.status !== "backlog");
   return h("div", { class: "page-body", "data-scroll": `settings-${project.id}` },
     h("div", { class: "page-pad", style: { maxWidth: "760px" } },
       section("Project", h("button", { class: "button", type: "button", id: "edit-project", onclick: () => dialogs.projectDialog(project) }, "Edit"),
@@ -454,8 +455,9 @@ function projectSettings(project) {
             project.notes ? h("span", { class: "muted small" }, project.notes) : null))),
       section("Lanes", h("button", { class: "button", type: "button", id: "add-lane", onclick: () => dialogs.laneDialog(project, null) }, icon("plus"), "Add Lane"),
         h("div", { class: "muted small" }, "Backlog comes first and holds work not planned yet. Each other lane is To Do, In Progress, or Done, which sets the status of its work items."),
-        h("div", { class: "card" }, lanes.map((lane, index) => {
+        h("div", { class: "card" }, lanes.map((lane) => {
           const backlog = lane.status === "backlog";
+          const place = boardLanes.indexOf(lane);
           const count = data.tasks.filter((task) => task.lane_id === lane.id).length;
           return h("div", { class: "manage-row" },
             statusIcon(lane.status),
@@ -467,8 +469,9 @@ function projectSettings(project) {
                 label: `Type: ${STATUS[status].title}`, checked: lane.status === status,
                 onclick: () => b.change((api) => api.call("set_lane_status", { id: lane.id, status })),
               }))),
-              { label: "Move Left", disabled: backlog || index <= 1, onclick: () => b.change((api) => api.call("move_lane", { id: lane.id, index: index - 1 })) },
-              { label: "Move Right", disabled: backlog || index >= lanes.length - 1, onclick: () => b.change((api) => api.call("move_lane", { id: lane.id, index: index + 1 })) },
+              // move_lane counts board lanes only: the Backlog isn't one.
+              { label: "Move Left", disabled: backlog || place <= 0, onclick: () => b.change((api) => api.call("move_lane", { id: lane.id, index: place - 1 })) },
+              { label: "Move Right", disabled: backlog || place >= boardLanes.length - 1, onclick: () => b.change((api) => api.call("move_lane", { id: lane.id, index: place + 1 })) },
               { label: "Delete…", danger: true, disabled: backlog, onclick: () => dialogs.deleteLane(lane, lanes) },
             ]));
         }))),

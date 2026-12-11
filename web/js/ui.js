@@ -208,24 +208,31 @@ export function formatTime(ms) {
   return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-// Menus, dialogs, and messages. One thing open over the page at a time.
+// Menus, dialogs, and messages. One dialog open over the page at a time; a menu can open over the
+// page or over that dialog (a dialog's own pickers), and opening another closes it.
 
-let openLayer = null;
+let menuLayer = null;
+let dialogLayer = null;
 
+/** Closes the open menu and the open dialog. */
 export function closeLayer() {
-  if (!openLayer) return;
-  const layer = openLayer;
-  openLayer = null;
+  closeMenu();
+  if (!dialogLayer) return;
+  const layer = dialogLayer;
+  dialogLayer = null;
   layer.close();
 }
 
 /** Closes a menu, leaving a dialog open. */
 export function closeMenu() {
-  if (openLayer && !openLayer.overlay) closeLayer();
+  if (!menuLayer) return;
+  const layer = menuLayer;
+  menuLayer = null;
+  layer.close();
 }
 
 export function hasLayer() {
-  return openLayer !== null;
+  return menuLayer !== null || dialogLayer !== null;
 }
 
 /**
@@ -233,7 +240,7 @@ export function hasLayer() {
  * line, or `{title}` for a heading. Arrow keys move, Enter picks, Escape closes.
  */
 export function showMenu(anchor, items, options = {}) {
-  closeLayer();
+  closeMenu();
   const buttons = [];
   const menu = h(
     "div",
@@ -250,7 +257,7 @@ export function showMenu(anchor, items, options = {}) {
           disabled: item.disabled,
           onclick: (event) => {
             event.stopPropagation();
-            if (!item.keepOpen) closeLayer();
+            if (!item.keepOpen) closeMenu();
             item.onclick?.();
             if (item.keepOpen) {
               item.checked = !item.checked;
@@ -278,18 +285,18 @@ export function showMenu(anchor, items, options = {}) {
   menu.style.top = `${top}px`;
 
   const outside = (event) => {
-    if (!menu.contains(event.target)) closeLayer();
+    if (!menu.contains(event.target)) closeMenu();
   };
   const keys = (event) => {
     const enabled = buttons.filter((button) => !button.disabled);
     const index = enabled.indexOf(document.activeElement);
-    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeLayer(); anchor.focus?.(); }
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeMenu(); anchor.focus?.(); }
     else if (event.key === "ArrowDown") { event.preventDefault(); enabled[(index + 1) % enabled.length]?.focus(); }
     else if (event.key === "ArrowUp") { event.preventDefault(); enabled[(index - 1 + enabled.length) % enabled.length]?.focus(); }
   };
   setTimeout(() => document.addEventListener("mousedown", outside), 0);
   document.addEventListener("keydown", keys, true);
-  openLayer = {
+  menuLayer = {
     close() {
       document.removeEventListener("mousedown", outside);
       document.removeEventListener("keydown", keys, true);
@@ -311,7 +318,8 @@ export function showDialog(build, options = {}) {
   const close = () => {
     if (closed) return;
     closed = true;
-    if (openLayer?.overlay === overlay) openLayer = null;
+    closeMenu();
+    if (dialogLayer?.overlay === overlay) dialogLayer = null;
     overlay.remove();
     document.removeEventListener("keydown", keys, true);
     options.onclose?.();
@@ -329,7 +337,7 @@ export function showDialog(build, options = {}) {
   append(dialog, [build(close)]);
   document.body.append(overlay);
   document.addEventListener("keydown", keys, true);
-  openLayer = { overlay, close };
+  dialogLayer = { overlay, close };
   const first = dialog.querySelector("[autofocus], input, textarea, select, button.primary");
   (first ?? dialog).focus();
   return close;

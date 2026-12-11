@@ -195,11 +195,17 @@ try {
     await page.keyboard.press("c");
     await page.fill("#new-title", "Try the web app");
     await page.selectOption("#new-priority", "high");
+    // The labels picker opens over the form, which stays with its draft.
+    await page.click("#new-labels");
+    await page.click(".menu-item:has-text('Docs')");
+    await page.keyboard.press("Escape");
+    if ((await page.inputValue("#new-title")) !== "Try the web app") throw new Error("The form lost its draft");
     await page.click("button[type=submit]:has-text('Create')");
     await page.waitForSelector("#panel-title");
     if ((await page.inputValue("#panel-title")) !== "Try the web app") throw new Error("The new item isn't open");
     const project = await projectByKey("OB");
-    await eventually("it's on the server", async () => (await ok("tasks", { project_id: project.id })).some((task) => task.title === "Try the web app" && task.priority === "high"));
+    const docs = (await ok("labels", { project_id: project.id })).find((label) => label.name === "Docs");
+    await eventually("it's on the server", async () => (await ok("tasks", { project_id: project.id })).some((task) => task.title === "Try the web app" && task.priority === "high" && task.label_ids.includes(docs.id)));
   });
 
   await step("filters the board", async () => {
@@ -242,6 +248,14 @@ try {
       return lanes.some((lane) => lane.name === "Waiting" && lane.status === "doing") && labels.some((label) => label.name === "Weeds");
     });
     await page.waitForSelector(".manage-row:has-text('Waiting')");
+    // Move Left puts it one place earlier (the server counts board lanes only, not the Backlog).
+    const before = (await ok("lanes", { project_id: garden.id })).map((lane) => lane.name).indexOf("Waiting");
+    await page.click(".manage-row:has-text('Waiting') button[aria-label='Waiting menu']");
+    await page.click(".menu-item:has-text('Move Left')");
+    await eventually("Waiting moved one place left", async () => {
+      const names = (await ok("lanes", { project_id: garden.id })).map((lane) => lane.name);
+      return names.indexOf("Waiting") === before - 1;
+    });
   });
 
   await step("adds a person", async () => {
