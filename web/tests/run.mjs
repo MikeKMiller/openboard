@@ -175,9 +175,14 @@ try {
   });
 
   await step("typing isn't lost when the page closes before the pause", async () => {
+    // A slow change is still on its way when the page closes; the typing must not wait behind it.
+    const slow = async (route) => { await new Promise((resolve) => setTimeout(resolve, 1500)); await route.continue().catch(() => {}); };
+    await page.route("**/api/v1/call/*pin_item", slow);
+    await page.click(".panel-head button[title$='the sidebar']");
     page.once("dialog", (dialog) => dialog.accept());
     await page.fill("#panel-title", "Typed, then reloaded");
     await page.reload();
+    await page.unroute("**/api/v1/call/*pin_item", slow);
     await eventually("the title saved", async () => (await taskOf("OB", 1)).title === "Typed, then reloaded");
     await page.waitForSelector("#panel-title");
   });

@@ -446,7 +446,12 @@ document.addEventListener("keydown", (event) => {
 window.addEventListener("beforeunload", (event) => {
   if (!app.board || app.kiosk) return;
   const dirty = app.panel?.dirty ?? false;
+  const id = app.panel?.taskId;
   app.panel?.saveAll();
+  // The queue may be busy with a load, and the page can close before the save's turn comes, so the
+  // item as it is now (typing included) goes straight out too, in a request that outlives the page.
+  const task = dirty && id ? app.board.task(id) : null;
+  if (task) app.api.request("/api/v1/call/update_task", { task }).catch(() => {});
   if (dirty || app.board.pending > 0) {
     event.preventDefault();
     event.returnValue = "";
