@@ -159,6 +159,30 @@ public sealed record NewProject
     public long ThemeGrain { get; set; }
 }
 
+/// <summary>What Next Up shows, kept on the server so every device shows the same page.</summary>
+public sealed record NextUpSettings
+{
+    /// <summary>Projects shown, in project order; empty shows every project.</summary>
+    public List<string> ProjectIds { get; set; } = new();
+    /// <summary>Kinds of lane shown.</summary>
+    public List<TaskStatus> Statuses { get; set; } = new() { TaskStatus.Doing, TaskStatus.Todo };
+    /// <summary>Lanes left out even when their kind is shown.</summary>
+    public List<string> HiddenLaneIds { get; set; } = new();
+    /// <summary>Work items from the top of each lane, 1 to 50.</summary>
+    public uint PerLane { get; set; } = 3;
+    /// <summary>Only items given to these people or agents ("" for unassigned); empty shows everyone's.</summary>
+    public List<string> AssigneeIds { get; set; } = new();
+}
+
+/// <summary>One lane on Next Up: its first work items that pass the settings, and how many in all.</summary>
+public sealed record NextUpLane
+{
+    public string ProjectId { get; set; } = "";
+    public string LaneId { get; set; } = "";
+    public List<TaskItem> Tasks { get; set; } = new();
+    public uint Total { get; set; }
+}
+
 public sealed record SearchResults
 {
     public List<Project> Projects { get; set; } = new();

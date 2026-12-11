@@ -92,6 +92,7 @@ public static class Commands
             C("search", "Search…", "", VirtualKey.K, Ctrl, Always, () => model.IsSearching = true),
             null,
             C("home", "Home", "", VirtualKey.Number0, Ctrl, Always, () => model.Destination = Destination.Home),
+            C("next-up", "Next Up", "", VirtualKey.U, CtrlShift, Always, () => model.Destination = Destination.NextUp),
         };
         for (var index = 0; index < ProjectTabs.All.Length; index++)
         {

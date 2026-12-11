@@ -40,6 +40,7 @@ public sealed class MainWindow : Window
     private readonly ColumnDefinition inspectorColumn = new() { Width = new GridLength(0) };
     private readonly TaskPanel taskPanel;
     private readonly HomeView home;
+    private readonly NextUpView nextUp;
     private readonly ProjectView projectView;
     private readonly Presenter presenter;
     private readonly SearchPalette palette;
@@ -111,6 +112,7 @@ public sealed class MainWindow : Window
         model.Pager = Sidebar.Pager;
         taskPanel = new TaskPanel(this);
         home = new HomeView(this);
+        nextUp = new NextUpView(this);
         projectView = new ProjectView(this);
         presenter = new Presenter(this);
         palette = new SearchPalette(this);
@@ -383,7 +385,12 @@ public sealed class MainWindow : Window
 
         Backdrop.Render();
         Sidebar.Render();
-        if (Model.Destination.IsHome || Model.SelectedProject is null)
+        if (Model.Destination.IsNextUp)
+        {
+            if (!ReferenceEquals(pageHost.Content, nextUp.Element)) pageHost.Content = nextUp.Element;
+            nextUp.Render();
+        }
+        else if (Model.Destination.IsHome || Model.SelectedProject is null)
         {
             if (!ReferenceEquals(pageHost.Content, home.Element)) pageHost.Content = home.Element;
             home.Render();

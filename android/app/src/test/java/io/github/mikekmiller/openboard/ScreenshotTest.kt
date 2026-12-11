@@ -90,4 +90,6 @@ class ScreenshotTest {
     @Test fun settingsDark() { val (project, _) = seed(); shoot("project-settings", Route.ProjectSettings(project.id), dark = true) }
     @Test fun peopleLight() { seed(); shoot("people", Route.People, dark = false) }
     @Test fun peopleDark() { seed(); shoot("people", Route.People, dark = true) }
+    @Test fun nextUpLight() { seed(); shoot("next-up", Route.NextUp, dark = false) }
+    @Test fun nextUpDark() { seed(); shoot("next-up", Route.NextUp, dark = true) }
 }

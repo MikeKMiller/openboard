@@ -85,6 +85,31 @@ class BoardTest {
     }
 
     @Test
+    fun nextUpComesFromTheServerAndCustomizeSavesIt() {
+        val made = project()
+        val board = board().apply { start() }
+        val todo = until(board, "the lanes") { it.dataOf(made.id).lanes.isNotEmpty() }.dataOf(made.id).lanes.first { it.status == TaskStatus.Todo }
+        runBlocking {
+            val api = Api(server.client())
+            api.createTask(todo.id, "Header", false)
+            api.createTask(todo.id, "Footer", false)
+        }
+        val state = until(board, "Next Up") { it.nextUpLanes().singleOrNull()?.tasks?.size == 2 }
+        val lane = state.nextUpLanes().single()
+        assertEquals(listOf("Header", "Footer"), lane.tasks.map { it.title })
+        assertEquals(TaskStatus.Todo, lane.lane.status)
+
+        var saved = false
+        board.change({ setNextUpSettings(NextUpSettings(perLane = 1)) }) { saved = true }
+        val after = until(board, "one per lane") { it.nextUpSettings.perLane == 1 && it.nextUpLanes().singleOrNull()?.tasks?.size == 1 }
+        assertTrue(saved)
+        assertEquals(2, after.nextUpLanes().single().total)
+
+        board.change({ setNextUpSettings(NextUpSettings(statuses = emptyList())) })
+        assertTrue(until(board, "the refusal") { it.error != null }.error!!.contains("lane"))
+    }
+
+    @Test
     fun loadsEveryProjectWithItsLanes() {
         val made = project()
         val board = board().apply { start() }

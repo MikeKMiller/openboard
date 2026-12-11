@@ -249,6 +249,8 @@ class Api(val client: ServerClient) {
     suspend fun deleteTask(id: String) = client.run("delete_task", args("id" to id))
 
     suspend fun assignees() = client.call("assignees", args("include_archived" to true), ListSerializer(Assignee.serializer()))
+    suspend fun setNextUpSettings(settings: NextUpSettings) = client.call("set_next_up_settings",
+        buildJsonObject { put("settings", ServerJson.encodeToJsonElement(NextUpSettings.serializer(), settings)) }, NextUpSettings.serializer())
     suspend fun setTaskAssignee(id: String, assigneeId: String?) =
         client.call("set_task_assignee", args("task_id" to id, "assignee_id" to assigneeId), TaskItem.serializer())
     suspend fun search(query: String) = client.call("search", args("query" to query, "limit" to 40), SearchResults.serializer())

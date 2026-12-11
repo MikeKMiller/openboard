@@ -17,6 +17,9 @@ import kotlinx.serialization.KSerializer
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+/** One lane on Next Up, ready to show. */
+data class NextUpShown(val project: Project, val lane: Lane, val tasks: List<TaskItem>, val total: Int)
+
 /** What the screens show: every project and its contents as the last refresh loaded them, changed at once
  *  by this phone's edits ahead of the server. */
 data class BoardState(
@@ -30,7 +33,20 @@ data class BoardState(
     val allAssignees: List<Assignee> = emptyList(),
     /** Counts the refreshes applied, so screens that load more (archived lists) load again after each. */
     val loads: Int = 0,
+    /** Next Up as the server worked it out, and the settings it was worked out with. */
+    val nextUp: List<NextUpLane> = emptyList(),
+    val nextUpSettings: NextUpSettings = NextUpSettings(),
 ) {
+    /** Next Up's lanes with their work items as this phone has them now, so an edit shows before
+     *  the server's next answer. Lanes left with nothing are skipped. */
+    fun nextUpLanes(): List<NextUpShown> = nextUp.mapNotNull { entry ->
+        val project = project(entry.projectId) ?: return@mapNotNull null
+        val data = dataOf(entry.projectId)
+        val lane = data.lanes.firstOrNull { it.id == entry.laneId } ?: return@mapNotNull null
+        val tasks = entry.tasks.mapNotNull { task -> data.tasks.firstOrNull { it.id == task.id } }.filter { it.laneId == lane.id }
+        if (tasks.isEmpty()) null else NextUpShown(project, lane, tasks, entry.total)
+    }
+
     /** The people and agents work can be assigned to now: people first, then agents. */
     val assignees: List<Assignee> get() = allAssignees.filter { !it.archived }.sortedBy { it.kind }
     fun assigneeOf(task: TaskItem) = task.assigneeId?.let { id -> allAssignees.firstOrNull { it.id == id } }
@@ -116,14 +132,15 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
             val startedAt = edits.get()
             val revision = client.revision.value
             val loaded = runCatching { loadEverything() }
-            loaded.onSuccess { (projects, data, assignees) ->
+            loaded.onSuccess { (projects, data, assignees, nextUp) ->
                 // Edits made since this refresh began, or still on their way, would be undone by it.
                 // Checked inside the update: an edit lands by counting itself first and then changing
                 // the state, so either this sees its count or the update retries after its change.
                 var applied = false
                 _state.update {
                     applied = pending.get() == 0 && edits.get() == startedAt
-                    if (applied) it.copy(projects = projects, data = data, allAssignees = assignees, loaded = true, loads = it.loads + 1) else it
+                    if (applied) it.copy(projects = projects, data = data, allAssignees = assignees, loaded = true, loads = it.loads + 1,
+                        nextUp = nextUp.first, nextUpSettings = nextUp.second) else it
                 }
                 if (applied) seenRevision = revision
             }.onFailure { failure ->
@@ -134,25 +151,38 @@ class Board(private val client: ServerClient, private val scope: CoroutineScope)
         }
     }
 
-    private suspend fun loadEverything(): Triple<List<Project>, Map<String, ProjectData>, List<Assignee>> {
+    private data class Loaded(
+        val projects: List<Project>,
+        val data: Map<String, ProjectData>,
+        val assignees: List<Assignee>,
+        val nextUp: Pair<List<NextUpLane>, NextUpSettings>,
+    )
+
+    private suspend fun loadEverything(): Loaded {
         val projects = api.projects()
-        // The people and agents first, then each project's lanes, labels, modules, and work items.
-        val calls = listOf("assignees" to Api.args("include_archived" to true)) + projects.flatMap { project ->
+        // Next Up and the people and agents first, then each project's lanes, labels, modules, and work items.
+        val calls = listOf(
+            "next_up" to Api.args(),
+            "next_up_settings" to Api.args(),
+            "assignees" to Api.args("include_archived" to true),
+        ) + projects.flatMap { project ->
             val args = Api.args("project_id" to project.id)
             listOf("lanes" to args, "labels" to args, "modules" to args, "tasks" to args)
         }
         val answers = client.batch(calls)
         fun <T> list(index: Int, serializer: KSerializer<T>): List<T> =
             answers[index].map { decode(it, serializer) }.getOrDefault(emptyList())
+        val first = 3
         val data = projects.mapIndexed { i, project ->
             project.id to ProjectData(
-                lanes = list(1 + i * 4, Lane.serializer()),
-                labels = list(1 + i * 4 + 1, TaskLabel.serializer()),
-                modules = list(1 + i * 4 + 2, Module.serializer()),
-                tasks = list(1 + i * 4 + 3, TaskItem.serializer()),
+                lanes = list(first + i * 4, Lane.serializer()),
+                labels = list(first + i * 4 + 1, TaskLabel.serializer()),
+                modules = list(first + i * 4 + 2, Module.serializer()),
+                tasks = list(first + i * 4 + 3, TaskItem.serializer()),
             )
         }.toMap()
-        return Triple(projects, data, list(0, Assignee.serializer()))
+        val settings = answers[1].map { ServerJson.decodeFromJsonElement(NextUpSettings.serializer(), it) }.getOrDefault(NextUpSettings())
+        return Loaded(projects, data, list(2, Assignee.serializer()), list(0, NextUpLane.serializer()) to settings)
     }
 
     private fun <T> decode(element: JsonElement, serializer: KSerializer<T>): List<T> =

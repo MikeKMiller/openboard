@@ -136,6 +136,15 @@ foreach ($theme in @('light', 'dark')) {
         throw
     }
 
+    Step 'next up' {
+        Keys 'ctrl+shift+u'
+        Wait 'next-up-title'
+        Wait 'next-up-project-WEB'
+        Shot 'next-up'
+        Keys 'ctrl+0'
+        Wait 'home-greeting'
+    }
+
     Step 'project overview' {
         Invoke-Ui 'spacebar-project-WEB'
         Keys 'ctrl+1'

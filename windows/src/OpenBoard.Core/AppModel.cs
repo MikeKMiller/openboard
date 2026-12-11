@@ -4,11 +4,13 @@ using System.Runtime.CompilerServices;
 namespace OpenBoard.Core;
 
 
-public sealed record Destination(string? ProjectId)
+public sealed record Destination(string? ProjectId, bool IsNextUp = false)
 {
     public static readonly Destination Home = new((string?)null);
+    /// <summary>Next Up: the next work items across projects, as the server works them out.</summary>
+    public static readonly Destination NextUp = new((string?)null, true);
     public static Destination Project(string id) => new(id);
-    public bool IsHome => ProjectId is null;
+    public bool IsHome => ProjectId is null && !IsNextUp;
 }
 
 public enum ProjectTab { Overview, WorkItems, Modules, Labels }
@@ -107,6 +109,41 @@ public sealed partial class AppModel : INotifyPropertyChanged
     public IEnumerable<Assignee> Assignees => AllAssignees.Where(assignee => !assignee.Archived);
     public Assignee? AssigneeOf(TaskItem task) =>
         task.AssigneeId is { } id ? AllAssignees.FirstOrDefault(assignee => assignee.Id == id) : null;
+    /// <summary>Next Up as the last refresh brought it, and the settings it was worked out with.</summary>
+    public IReadOnlyList<NextUpLane> NextUp { get; private set; } = Array.Empty<NextUpLane>();
+    public NextUpSettings NextUpSettings { get; private set; } = new();
+
+    /// <summary>Next Up's lanes with their work items as the window has them now, so an edit shows
+    /// before the server's next answer. Lanes left with nothing are skipped.</summary>
+    public IEnumerable<(Project Project, Lane Lane, List<TaskItem> Tasks, uint Total)> NextUpLanes()
+    {
+        foreach (var entry in NextUp)
+        {
+            if (ProjectWithId(entry.ProjectId) is not { } project || Cached(entry.ProjectId) is not { } data) continue;
+            if (data.Lanes.FirstOrDefault(lane => lane.Id == entry.LaneId) is not { } lane) continue;
+            var tasks = entry.Tasks
+                .Select(task => data.Tasks.FirstOrDefault(item => item.Id == task.Id))
+                .OfType<TaskItem>()
+                .Where(task => task.LaneId == lane.Id)
+                .ToList();
+            if (tasks.Count > 0) yield return (project, lane, tasks, entry.Total);
+        }
+    }
+
+    /// <summary>A project's lanes as the last refresh loaded them, whichever page is showing.</summary>
+    public IReadOnlyList<Lane> LanesOf(string projectId) => Cached(projectId)?.Lanes ?? new List<Lane>();
+
+    /// <summary>Saves Next Up's settings on the server, for every device; the refresh that follows
+    /// brings the new page.</summary>
+    public bool SaveNextUpSettings(NextUpSettings settings)
+    {
+        if (Attempt(() => Store.SetNextUpSettings(settings)) is not { } saved) return false;
+        NextUpSettings = saved;
+        Changed(nameof(NextUp));
+        RequestRefresh();
+        return true;
+    }
+
     private Dictionary<string, List<TaskItem>> tasksByLane = new();
     private Dictionary<string, List<Pin>> pinsByProject = new();
     private string? lastSpaceId;

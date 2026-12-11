@@ -46,6 +46,25 @@ enum class AssigneeKind(val title: String, val wire: String) {
     @SerialName("agent") Agent("Agent", "agent"),
 }
 
+/** What Next Up shows, kept on the server so every device shows the same page. */
+@Serializable
+data class NextUpSettings(
+    /** Projects shown, in project order; empty shows every project. */
+    val projectIds: List<String> = emptyList(),
+    /** Kinds of lane shown. */
+    val statuses: List<TaskStatus> = listOf(TaskStatus.Doing, TaskStatus.Todo),
+    /** Lanes left out even when their kind is shown. */
+    val hiddenLaneIds: List<String> = emptyList(),
+    /** Work items from the top of each lane, 1 to 50. */
+    val perLane: Int = 3,
+    /** Only items given to these people or agents ("" for unassigned); empty shows everyone's. */
+    val assigneeIds: List<String> = emptyList(),
+)
+
+/** One lane on Next Up, as the server works it out: its first work items, and how many in all. */
+@Serializable
+data class NextUpLane(val projectId: String, val laneId: String, val tasks: List<TaskItem> = emptyList(), val total: Int = 0)
+
 /** A person or agent work items are assigned to. A name, not an account; shared by every project. */
 @Serializable
 data class Assignee(
